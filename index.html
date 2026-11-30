@@ -33,6 +33,7 @@ h3{margin:0;font-size:15px;font-weight:700;color:var(--navy)}
 .card{background:#fff;border:1px solid var(--line);border-radius:20px;padding:24px;display:flex;flex-direction:column;gap:16px;min-width:0}
 .card-h{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:16px}
+.lnk{background:none;border:0;padding:0;font:inherit;color:var(--navy);cursor:pointer;text-align:inherit}.lnk:hover{text-decoration:underline}
 .kpi{background:#fff;border:1px solid var(--line);border-radius:20px;padding:20px 22px;display:flex;flex-direction:column;gap:6px}
 .kpi .l{font-size:14px;font-weight:600;color:var(--muted)}
 .kpi .v{font-size:28px;font-weight:700;color:var(--navy)}
@@ -1467,217 +1468,123 @@ document.addEventListener('change',async e=>{const t=e.target;if(!t.matches||!(t
     else{const rid=t.dataset.cout,f=t.dataset.f;const cur=Object.assign({ressource_id:rid,salaire_tnd:null,cout_jour_eur:null,achat_eur:null},ui.couts[rid]||{});cur[f]=v;cur.maj_le=new Date().toISOString();cur.maj_par=moiEmail();
       const {error}=await sb.from('mecalux_couts').upsert(cur);if(error)throw error;ui.couts[rid]=cur}
     toast('Enregistré');render()}catch(err){toast('Enregistrement impossible : '+(err.message||err))}},true);
-/* ---------- analyse des frais non facturés ---------- */
-const AF_CATS_GRANDES=['Location de voiture','Train','Carburant','Hôtel'];
-const AF_REGLES=[['Amendes',/TRESO CONTROLE|DRFIP|ANTAI|AMENDE|\bFPS\b/],
- ['Location de voiture',/HERTZ|EUROPCAR|SIXT|BSP AUTO|\bET CAR\b|LOCATOUR|GOLDCAR|RENTALCARS|AUTOEUROPE|CARJET|GETAROUND|ENTERPRISE|ALAMO|\bAVIS\b|\bADA\b|LEASYS|RENT ?A ?CAR|UCAR|VIRTUO|DRIVALIA|OK ?CARS|BUDGET|THRIFTY|FIREFLY|KEDDY|NATIONAL CAR|DISCOVER CARS|ECONOMYBOOKING|FREE2MOVE|CAR RENTAL/],
- ['Train',/SNCF|OUIGO|TRAINLINE|RENFE|THALYS|EUROSTAR|\bTGV\b|\bTER\b|TRENITALIA|LYRIA|IRYO/],
- ['Avion',/TRANSAVIA|NOUVELAIR|TUNISAIR|AIR ?FRANCE|VOLOTEA|EASYJET|RYANAIR|VUELING|TRIP COM|OPODO|EDREAMS|LASTMINUTE|ROYAL AIR|LUFTHANSA|IBERIA/],
- ['Péage',/AUTOROUTE|\bASF\b|SAPN|COFIROUTE|\bAPRR\b|SANEF|VINCI|ESCOTA|\bAREA\b|A R E A|ATMB|BIP ?GO|PEAGE|ALIS|ADELAC|ALBEA|ARCOUR|ATLANDES|PERIPHERIQUE|TUNNEL|VIADUC/],
- ['Carburant',/\bTOTAL\b|TOTALENERGIES|SHELL|AGIP|\bBP\b|ESSO|\bAVIA\b|^ENI|\bENI\b|STATION|CARBU|DYNEFF|\bQ8\b|REPSOL|CEPSA|GALP|ARGEDIS|\bDAC\b/],
- ['Hôtel',/AIRBNB|BOOKING|\bBKG\b|HOTEL|APPART ?CITY|ADAGIO|\bIBIS\b|KYRIAD|CAMPANILE|PREMIERE CLASSE|LOGIS|NOVOTEL|MERCURE|ACCOR|ODALYS|RESIDENCE|BEST WESTERN|CITADINES|STUDEO|NEMEA|AUBERGE|HOSTEL|GITE|CHAMBRE|EXPEDIA|CALAO|OLYS|^JAUDE$/],
- ['Bus / taxi / VTC',/FLIX|BLABLA|UBER(?! ?EATS)|BOLT|TAXI|HEETCH|\bG7\b|\bRATP\b|TRANSDEV|KEOLIS|\bTCL\b|TISSEO|FREE NOW|NAVIGO|REGIE TRANSP|\bGARE\b|\bT2C\b/],
- ['Matériel / fournitures',/LEROY MERLIN|CASTORAMA|BRICO|\bACTION\b|AMAZON|BACK MARKET|FNAC|DARTY|BOULANGER|PROTEXTYL|IKEA|LDLC|BUREAU VALLEE/],
- ['Téléphone',/LYCAMOBILE|\bORANGE\b|\bSFR\b|BOUYGUES|FREE MOBILE|LEBARA/],
- ['Parking',/PARK|INDIGO|EFFIA|SAEMES|ZENPARK|PARCMETRE|STATIONNEMENT|\bPBP\b/]];
-const afN=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').replace(/\s+/g,' ').trim();
-function afCategorie(mar,cat,note){const m=afN(mar),n=afN(note);for(const [lib,rx] of AF_REGLES)if(rx.test(m))return lib;
-  if(/INTERMARCHE|LECLERC|CARREFOUR|AUCHAN|SUPER U|HYPER U|SYSTEME U|CASINO|NETTO|GEANT|LIDL|ALDI/.test(m)&&cat==='Voyages & Déplacements')return 'Carburant';
-  if(cat==='Logement')return 'Hôtel';if(cat==='Parking')return 'Parking';if(cat==='Restauration')return 'Repas';
-  for(const [lib,rx] of AF_REGLES)if(rx.test(n))return lib;
-  if(/LOCATION|VOITURE|CAUTION/.test(n))return 'Location de voiture';if(/ESSENCE|GASOIL|GAZOLE|CARBURANT|DIESEL|PLEIN/.test(n))return 'Carburant';
-  if(/TRAIN|BILLET/.test(n))return 'Train';if(/HEBERGEMENT|LOGEMENT|NUIT/.test(n))return 'Hôtel';
-  if(cat==='Téléphone & internet')return 'Téléphone';if(cat==='Voyages & Déplacements')return 'Déplacement non identifié';return 'Autres'}
-// cautions et annulations : un montant remboursé (coût négatif) annule la dépense du même collaborateur, même marchand, même montant, dans les 180 jours
-function afPaires(L){const mk=e=>afN(e.marchand).split(' ')[0].slice(0,6);const jours=(a,b)=>Math.round((new Date(b)-new Date(a))/864e5);
-  L.forEach(e=>{e.paire=null;e.partiel=null;e.net=e.montant});
-  L.filter(e=>e.montant<0).sort((a,b)=>a.montant-b.montant).forEach(p=>{const c=L.filter(e=>e.montant>0&&!e.paire&&e.proprietaire===p.proprietaire&&mk(e)===mk(p)&&jours(e.date,p.date)>=0&&jours(e.date,p.date)<=180);
-    const ex=c.filter(e=>Math.abs(e.montant+p.montant)<0.05).sort((a,b)=>jours(b.date,p.date)-jours(a.date,p.date));
-    if(ex.length){const e=ex[ex.length-1];e.paire=p.id;p.paire=e.id;e.net=0;p.net=0}else if(c.length){const e=c.sort((a,b)=>Math.abs(a.montant+p.montant)-Math.abs(b.montant+p.montant))[0];p.partiel=e.id}});return L}
-const AF_TRI_DEFAUT={SBN:'SBO',SOB:'SBO',MKI:'MFK',MBA:'MBM',MBN:'MBM',MBE:'ABR',MAA:'MAA',SCL:'SCE',RBA:'hors:Rami Boumekhita',EJI:'EJI',HMI:'HMI'};
-// contrats nominatifs (liste des affaires Mecalux) : un contrat = un collaborateur ; les contrats d'équipe (CDC, AVV) se lisent au trigramme
-const AF_CONTRAT_DEFAUT={PRJHT2303164:'MTI',PRJHT2610271:'MTI',PRJHT2410252:'MON',PRJHT2507184:'HJA',PRJHT2601128:'HJA',PRJHT2605212:'TDS',PRJHT2605214:'BAT',PRJHT2512238:'SCE',PRJHT2512243:'KKB',PRJHT2512315:'SBO',PRJHT2512316:'HMI',PRJHT2512317:'MBM',PRJHT2512318:'BHI',PRJHT2601140:'WMI',PRJHT2601141:'HBI',PRJHT2602154:'hors:Rami Boumekhita',PRJHT2603174:'ABR',PRJHT2603175:'MBS',PRJHT2603176:'EJI',PRJHT2603177:'MAA',PRJHT2603185:'STL',PRJHT2603186:'MFK'};
-const AF_OWNER_DEFAUT={'MOHAMED AZIZ BEN ROMDHANE':'ABR','MEJDI TOUILI':'MTI','MEHDI BEN MUSTPHA':'MBM','HJIRI BOUBAKER':'BHI','ABDELHADI TELLI':'BAT','MOHAMED FATHI KAROUI':'MFK','SLIM BEN OTHMAN':'SBO','MANEL ABOUDA':'MAA','EMNA JERIDI':'EJI','RAMI BOUMEKHITA':'hors:Rami Boumekhita'};
-const afAttr=()=>Object.assign({owner:{},tri:{},contrat:{},facture:{},ligne:{},exclus:{}},S.analyseAttrib||{});
-const afPdf=f=>'factures/'+String(f||'').split('/').pop().replace(/[^\w.\-]+/g,'_');
-// collaborateurs écartés de l'analyse (clé : code ressource ou « hors:Nom »)
-const AF_EXCLUS_DEFAUT={MTI:true,TDS:true,MON:true,BAT:true,'hors:Rami Boumekhita':true};
-function afCle(c){if(!c||c.startsWith('hors:'))return c;const r=byId('ressources',c);return r&&r.code?r.code:c}
-function afExclu(c){const k=afCle(c);if(!k)return false;const E=afAttr().exclus;return E.hasOwnProperty(k)?!!E[k]:!!AF_EXCLUS_DEFAUT[k]}
-// collaborateur : identifiant de ressource, ou « hors:Nom » pour une personne absente des ressources
-function afRes(code){if(!code)return '';if(code.startsWith('hors:'))return code;const r=list('ressources').find(x=>x.code===code||x.id===code);return r?r.id:''}
-function afNomCollab(c){if(!c)return 'Non attribué';if(c.startsWith('hors:'))return c.slice(5)+' (hors ressources)';const r=byId('ressources',c);return r?r.nom:c}
-function afCollabPleo(e){const A=afAttr();const k=afN(e.proprietaire);if(A.owner[k])return afRes(A.owner[k]);if(AF_OWNER_DEFAUT[k]&&afRes(AF_OWNER_DEFAUT[k]))return afRes(AF_OWNER_DEFAUT[k]);const rid=ressourceDe(e.proprietaire);return rid||('hors:'+String(e.proprietaire).replace(/\s+/g,' ').trim())}
-function afCollabFacture(f){const A=afAttr();if(f.id&&A.ligne[f.id])return afRes(A.ligne[f.id]);if(A.facture[f.num])return afRes(A.facture[f.num]);
-  // contrat nominatif : il désigne le collaborateur, quel que soit le trigramme écrit sur la ligne
-  if(f.contrat&&A.contrat[f.contrat])return afRes(A.contrat[f.contrat]);if(f.contrat&&AF_CONTRAT_DEFAUT[f.contrat]&&afRes(AF_CONTRAT_DEFAUT[f.contrat]))return afRes(AF_CONTRAT_DEFAUT[f.contrat]);
-  if(f.trigramme&&A.tri[f.trigramme])return afRes(A.tri[f.trigramme]);
-  if(f.trigramme){const r=afRes(AF_TRI_DEFAUT[f.trigramme]||f.trigramme);if(r)return r}
-  if(f.contrat&&A.contrat[f.contrat])return afRes(A.contrat[f.contrat]);if(f.contrat&&AF_CONTRAT_DEFAUT[f.contrat])return afRes(AF_CONTRAT_DEFAUT[f.contrat]);
-  const autres=[...new Set(((ui.af&&ui.af.parNum[f.num])||[]).map(x=>x.trigramme).filter(Boolean))];if(autres.length===1)return afRes(A.tri[autres[0]]||AF_TRI_DEFAUT[autres[0]]||autres[0]);
-  const parContrat=f.contrat?[...new Set(((ui.af&&ui.af.parContrat[f.contrat])||[]).map(x=>x.trigramme).filter(Boolean))]:[];if(parContrat.length===1)return afRes(A.tri[parContrat[0]]||AF_TRI_DEFAUT[parContrat[0]]||parContrat[0]);return ''}
-const AF_MOIS={janvier:1,fevrier:2,'février':2,mars:3,avril:4,mai:5,juin:6,juillet:7,aout:8,'août':8,septembre:9,octobre:10,novembre:11,decembre:12,'décembre':12};
-function afMoisService(desc,dateFr){let m=String(desc).match(/(\d{2})\/(\d{2})\/(\d{4})/);if(m)return m[3]+'-'+m[2];
-  m=String(desc).match(new RegExp('('+Object.keys(AF_MOIS).join('|')+')\\s+(\\d{4})','i'));if(m)return m[2]+'-'+String(AF_MOIS[m[1].toLowerCase()]).padStart(2,'0');
-  const d=String(dateFr).split('/');return d.length===3?d[2]+'-'+d[1]:''}
-const afEstFrais=l=>l.code==='FRAIS'||(l.code==='FORFAIT'&&/frais|perdiem|per diem|d[ée]placement|h[ée]bergement|carburant|p[ée]age|km|indemnit/i.test(l.desc)&&!/astreinte/i.test(l.desc));
-async function afLireFacturePdf(pdfjsLib,data,fichier){
-  const doc=await pdfjsLib.getDocument({data,isEvalSupported:false}).promise;const pages=[];const nombre=s=>parseFloat(String(s).replace(/[\s  ]/g,'').replace(',','.'));
-  for(let n=1;n<=doc.numPages;n++){const page=await doc.getPage(n);const tc=await page.getTextContent();
-    const it=tc.items.filter(i=>i.str&&i.str.trim()).map(i=>({s:i.str.trim(),x:i.transform[4],y:i.transform[5]}));
-    const L=[];it.sort((a,b)=>b.y-a.y||a.x-b.x).forEach(i=>{const l=L.find(l=>Math.abs(l.y-i.y)<2.2);if(l)l.it.push(i);else L.push({y:i.y,it:[i]})});
-    L.forEach(l=>{l.it.sort((a,b)=>a.x-b.x);l.txt=l.it.map(i=>i.s).join(' ')});
-    const tout=L.map(l=>l.txt).join('\n');const m=tout.match(/(Pré-Facture|Facture|Avoir)\s+N°\s*:\s*(\S+)/);if(!m)continue;
-    const d=tout.match(/(\d{2}\/\d{2}\/\d{4})\s+(\S+)\s+\d+\/\d+/);const ctr=tout.match(/Numéro de contrat\s*:\s*(\S+)/);
-    const iH=L.findIndex(l=>/^Code\b/.test(l.txt)&&/Description/.test(l.txt));const iB=L.findIndex(l=>/BASES HT/.test(l.txt));const lignes=[];
-    if(iH>=0){const xDesc=(L[iH].it.find(i=>/^Description/.test(i.s))||{x:150}).x;let cur=null;
-      for(const l of L.slice(iH+1,iB>iH?iB:undefined)){const nums=l.it.filter(i=>/^-?[\d\s  ]+,\d{2,3}$/.test(i.s));const code=l.it.find(i=>i.x<xDesc-8);
-        if(nums.length>=3&&code){const v=nums.slice(-3);cur={code:code.s,desc:l.it.filter(i=>i!==code&&!v.includes(i)).map(i=>i.s).join(' '),qte:nombre(v[0].s),pu:nombre(v[1].s),montant:nombre(v[2].s),init:''};lignes.push(cur)}
-        else if(cur){const t=l.txt.trim();if(/^[A-Z]{2,4}$/.test(t))cur.init=t;else cur.desc+=' '+t}}}
-    pages.push({fichier,page:n,type:m[1],num:m[2],date:d?d[1]:'',contrat:ctr?ctr[1]:'',lignes})}
-  return pages}
-async function afInserer(table,rows){for(let i=0;i<rows.length;i+=400){occupeMsg('Enregistrement : '+Math.min(i+400,rows.length)+' / '+rows.length+'…');const {error}=await sb.from(table).upsert(rows.slice(i,i+400));if(error)throw error}}
-async function afImporterPleo(file){occupe('Lecture de l\'export Pleo…');
-  try{let f=file;if(/\.zip$/i.test(file.name)){const JSZip=await chargerJSZip();const z=await JSZip.loadAsync(file);const e=Object.values(z.files).find(x=>/\.xlsx$/i.test(x.name))||Object.values(z.files).find(x=>/\.csv$/i.test(x.name));if(!e)throw new Error('Aucun tableau dans le zip.');f=new File([await e.async('blob')],e.name.split('/').pop())}
-    const L=(await lirePleo(f)).map(l=>({id:l.key,date:l.iso,montant:l.mont,marchand:l.mar,categorie_pleo:l.cp||'',categorie:afCategorie(l.mar,l.cp,l.note),proprietaire:String(l.owner||'').replace(/\s+/g,' ').trim(),note:l.note||'',recu:l.recu||''}));
-    if(!L.length)throw new Error('Aucune dépense lue.');{const gardes=L.filter(l=>AF_TYPES.some(t=>t[0]===l.categorie));L.length=0;L.push(...gardes)} // seuls les six types analysés sont importés (ni repas, ni autres)
-    afPaires(L);const ds=L.map(l=>l.date).sort();
-    occupeMsg('Remplacement des dépenses du '+dateFr(ds[0])+' au '+dateFr(ds[ds.length-1])+'…');
-    const {error:e1}=await sb.from('mecalux_analyse_pleo').delete().gte('date',ds[0]).lte('date',ds[ds.length-1]);if(e1)throw e1;
-    await afInserer('mecalux_analyse_pleo',L.map(l=>({id:l.id,date:l.date,montant:l.montant,net:l.net,marchand:l.marchand,categorie_pleo:l.categorie_pleo,categorie:l.categorie,proprietaire:l.proprietaire,note:l.note,recu:l.recu,paire:l.paire,partiel:l.partiel,maj_le:new Date().toISOString()})));
-    toast(L.length+' dépenses Pleo importées pour l\'analyse');ui.af=null;render()}catch(e){toast('Import impossible : '+(e.message||e))}finally{libre()}}
-async function afImporterFactures(file){occupe('Ouverture du zip des factures…');
-  try{const JSZip=await chargerJSZip();const lib=await chargerPdfJs();const z=await JSZip.loadAsync(file);const pdfs=Object.values(z.files).filter(x=>!x.dir&&/\.pdf$/i.test(x.name)&&!/__MACOSX/.test(x.name));
-    if(!pdfs.length)throw new Error('Aucun PDF dans le zip.');const docs={};let k=0;
-    const vus=new Set();
-    for(const e of pdfs){occupeMsg('Lecture des factures : '+(++k)+' / '+pdfs.length+'…');const octets=await e.async('arraybuffer');const pages=await afLireFacturePdf(lib,new Uint8Array(octets.slice(0)),e.name);
-      const chemin=afPdf(e.name);if(pages.length&&!vus.has(chemin)){vus.add(chemin);const {error:eu}=await sb.storage.from(BUCKET_J).upload(chemin,new Blob([octets],{type:'application/pdf'}),{upsert:true,contentType:'application/pdf'});if(eu)console.warn(chemin,eu.message)}
-      pages.forEach(p=>{const cle=p.type+'|'+p.num;const d=docs[cle]=docs[cle]||Object.assign({},p,{lignes:[]});if(d.fichier===p.fichier)d.lignes.push(...p.lignes)})}
-    const rows=[];Object.values(docs).forEach(d=>{const s=d.type==='Avoir'?-1:1;const [jj,mm,aa]=(d.date||'').split('/');
-      d.lignes.forEach((l,i)=>rows.push({id:d.type[0]+'_'+d.num+'_'+i,num:d.num,type:d.type,date:aa?aa+'-'+mm+'-'+jj:null,contrat:d.contrat,trigramme:l.init,code:l.code,description:l.desc.replace(/\s+/g,' ').trim(),qte:l.qte,pu:l.pu,montant:Math.round(s*l.montant*100)/100,mois:afMoisService(l.desc,d.date),est_frais:afEstFrais(l),fichier:d.fichier,maj_le:new Date().toISOString()}))});
-    // les collaborateurs écartés de l'analyse ne sont pas réimportés
-    const garde=rows.filter(r=>!afExclu(afCollabFacture(r)));
-    occupeMsg('Remplacement des factures…');const {error:e1}=await sb.from('mecalux_analyse_factures').delete().neq('id','');if(e1)throw e1;
-    await afInserer('mecalux_analyse_factures',garde);rows.length=0;rows.push(...garde);toast(Object.keys(docs).length+' factures importées ('+rows.length+' lignes)');ui.af=null;render()}catch(e){toast('Import impossible : '+(e.message||e))}finally{libre()}}
-async function afCharger(){ui.af={charge:true,pleo:[],fact:[],parNum:{},parContrat:{},f:{du:'2026-01',au:'2026-09',collab:'',cat:'',type:'',tri:'net'}};
-  const tout=async t=>{let out=[];for(let i=0;;i+=1000){const {data,error}=await sb.from(t).select('*').range(i,i+999);if(error){handleErr(error);break}out=out.concat(data||[]);if(!data||data.length<1000)break}return out};
-  const [p,f]=await Promise.all([tout('mecalux_analyse_pleo'),tout('mecalux_analyse_factures')]);
-  ui.af.pleo=p.map(x=>Object.assign(x,{montant:num(x.montant),net:num(x.net)}));ui.af.fact=f.map(x=>Object.assign(x,{montant:num(x.montant)}));
-  ui.af.fact.forEach(x=>{(ui.af.parNum[x.num]=ui.af.parNum[x.num]||[]).push(x);if(x.contrat)(ui.af.parContrat[x.contrat]=ui.af.parContrat[x.contrat]||[]).push(x)});ui.af.pret=true;render()}
-function afDonnees(){const A=ui.af,F=A.f;const dans=m=>m&&m>=F.du&&m<=F.au;
-  // les repas sont écartés de l'analyse (couverts par les forfaits et per diem), sauf si on demande à les inclure
-  const tous=A.pleo.filter(e=>dans(String(e.date).slice(0,7))).map(e=>Object.assign(e,{collab:afCollabPleo(e)})).filter(e=>!afExclu(e.collab));
-  const repas=tous.filter(e=>e.categorie==='Repas');const P=F.repas?tous:tous.filter(e=>e.categorie!=='Repas');
-  const fr=A.fact.filter(x=>x.est_frais&&dans(x.mois)).map(x=>Object.assign(x,{collab:afCollabFacture(x)})).filter(x=>!afExclu(x.collab));
-  const fact=fr.filter(x=>x.type!=='Pré-Facture'),pre=fr.filter(x=>x.type==='Pré-Facture');
-  return {P,fact,pre,repas,Pf:P.filter(e=>(!F.collab||e.collab===F.collab)&&(!F.cat||e.categorie===F.cat))}}
-const afSom=(L,k='net')=>L.reduce((t,x)=>t+num(x[k]),0);
-/* ---------- rapprochement : dépenses Pleo retrouvées (ou non) dans la facturation ---------- */
-const AF_TYPES=[['Carburant','Carburant'],['Hôtel','Hôtel'],['Train','Train'],['Péage','Péage'],['Avion','Billet d\'avion'],['Bus / taxi / VTC','Bus / taxi / VTC']];
-const AF_TYPES_L=AF_TYPES.map(t=>t[1]);
-const afType=cat=>{const t=AF_TYPES.find(x=>x[0]===cat);return t?t[1]:'Autres'};
-const AF_NATURES={reel:'Frais réels refacturés',carbpeage:'Carburant et péage',forfait:'Forfait (barème, per diem)'};
-// période couverte par une ligne de frais : « du 23/04 au 22/05 », « du 17 mai au 12 juin 2026 », « juin 2026 », « février-26 »
-function afPeriode(desc,dateIso){const d=String(desc||'').toLowerCase().normalize('NFC');const ref=String(dateIso||'');const an=+ref.slice(0,4)||new Date().getFullYear();
-  const iso=(a,m,j)=>a+'-'+String(m).padStart(2,'0')+'-'+String(j).padStart(2,'0');const MR=Object.keys(AF_MOIS).join('|');let r=null,expl=false;
-  let m=d.match(/(\d{1,2})\/(\d{2})(?:\/(\d{4}))?\s+au\s+(\d{1,2})\/(\d{2})(?:\/(\d{4}))?/);
-  if(m){expl=!!(m[3]||m[6]);const a2=+(m[6]||m[3]||an);let a1=+(m[3]||a2);if(!m[3]&&+m[2]>+m[5])a1=a2-1;r=[iso(a1,+m[2],+m[1]),iso(a2,+m[5],+m[4])]}
-  if(!r){m=d.match(new RegExp('(\\d{1,2})(?:\\s+('+MR+'))?\\s+au\\s+(\\d{1,2})\\s+('+MR+')(?:\\s+(\\d{4}))?'));
-    if(m){expl=!!m[5];const a2=+(m[5]||an),m2=AF_MOIS[m[4]],m1=m[2]?AF_MOIS[m[2]]:m2;r=[iso(m1>m2?a2-1:a2,m1,+m[1]),iso(a2,m2,+m[3])]}}
-  if(!r){m=d.match(new RegExp('('+MR+')[\\s-]*(\\d{4}|\\d{2})\\b'));if(m){expl=true;let a=+m[2];if(a<100)a+=2000;const mm=AF_MOIS[m[1]];r=[iso(a,mm,1),iso(a,mm,new Date(a,mm,0).getDate())]}}
-  if(r&&!expl&&ref&&r[0]>ref)r=r.map(x=>(+x.slice(0,4)-1)+x.slice(4));return r}
-function afNature(x){const d=String(x.description||'').toLowerCase();if(x.code==='FRAIS'||/perdiem|prediem|per diem|compl[ée]ment/.test(d))return 'forfait';if(/carburant|p[ée]age/.test(d))return 'carbpeage';if(/frais (de |du )?(d[ée]placement|mission)|\bdu .+ au /.test(d))return 'reel';return 'forfait'}
-function afRappro(){const A=ui.af,F=A.f;const {P}=afDonnees();
-  const B=A.fact.filter(x=>x.est_frais).map(x=>{const n=afNature(x);return Object.assign(x,{collab:afCollabFacture(x),nature:n,per:n==='forfait'?null:afPeriode(x.description,x.date)})}).filter(b=>!afExclu(b.collab));
-  const couvre=(b,e)=>b.per&&b.collab&&b.collab===e.collab&&String(e.date)>=b.per[0]&&String(e.date)<=b.per[1]&&(b.nature==='reel'||e.categorie==='Carburant'||e.categorie==='Péage');
-  const D=P.filter(e=>e.net&&AF_TYPES.some(t=>t[0]===e.categorie)).map(e=>{const bs=B.filter(b=>couvre(b,e)&&b.type!=='Avoir');const f=bs.find(b=>b.type==='Facture');return Object.assign(e,{type:afType(e.categorie),statut:f?'facture':bs.length?'prefacture':'non',doc:(f||bs[0]||{}).num||''})});
-  B.forEach(b=>{const L=b.per?D.filter(e=>couvre(b,e)):[];b.pleo=afSom(L);b.nPleo=L.length});
-  const Bp=B.filter(b=>b.per?(b.per[1].slice(0,7)>=F.du&&b.per[0].slice(0,7)<=F.au):(b.mois>=F.du&&b.mois<=F.au));
-  return {D,B:Bp}}
-const afSt=(L,s)=>afSom(L.filter(e=>e.statut===s));
-function afBarre(L){const t=afSom(L);if(!t)return '';const p=s=>Math.round(afSt(L,s)/t*1000)/10;
-  return '<div style="display:flex;height:8px;border-radius:4px;overflow:hidden;background:var(--bg);margin-top:4px" aria-hidden="true"><div style="width:'+p('facture')+'%;background:var(--ok)"></div><div style="width:'+p('prefacture')+'%;background:#C9A227"></div><div style="width:'+p('non')+'%;background:var(--bad)"></div></div>'}
+/* ---------- analyse des frais non facturés (données chiffrées, arrêtée au 30/09/2026) ---------- */
+const AF_TYPES=['Hôtel','Location de voiture','Carburant','Péage','Train','Avion','Bus / taxi / VTC'];
+const AF_ST={facture:'En facture',prefacture:'En préfacture Zakia',octobre:'Facturée en octobre',non:'Non trouvée',attrib:'À attribuer'};
+const AF_STC={facture:'var(--ok)',prefacture:'#C9A227',octobre:'#5B7FA8',non:'var(--bad)',attrib:'#8A8F98'};
+const afB64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+async function afCharger(){if(ui.af&&ui.af.charge)return;ui.af={charge:true,f:{collab:'',type:'',statut:'',source:'',du:'2026-01',au:'2026-09',q:''}};
+  try{const {data:k,error}=await sb.from('mecalux_cles').select('cle').eq('id','analyse_frais').maybeSingle();if(error)throw error;if(!k)throw new Error('clé de lecture absente (accès réservé à Harington)');
+    const r=await fetch('donnees/analyse-frais.json?v='+Date.now(),{cache:'no-store'});if(!r.ok)throw new Error('fichier de données introuvable');const j=await r.json();
+    const cle=await crypto.subtle.importKey('raw',afB64(k.cle),'AES-GCM',false,['decrypt']);
+    const clair=await crypto.subtle.decrypt({name:'AES-GCM',iv:afB64(j.iv)},cle,afB64(j.ct));
+    const txt=await new Response(new Blob([clair]).stream().pipeThrough(new DecompressionStream('gzip'))).text();const d=JSON.parse(txt);
+    ui.af.meta=d.meta;
+    ui.af.pleo=d.pleo.map(r=>({src:'Pleo',id:r[0],date:r[1],collab:r[2],titulaire:r[3],marchand:r[4],cat:r[5],net:r[6],oct:r[7]}));
+    ui.af.amex=d.amex.map(r=>({src:'Amex',id:r[0],date:r[1],marchand:r[2],cat:r[3],net:r[4],detail:r[5],passager:r[6],maroc:r[7]}));
+    ui.af.fact=d.fact.map(r=>({id:r[0],num:r[1],source:r[2],date:r[3],contrat:r[4],collab:r[5],code:r[6],lib:r[7],montant:r[8],nature:r[9],per:r[10],mois:r[11],fichier:r[12]}));
+    ui.af.oct=d.oct.map(r=>({collab:r[0],lib:r[1],cat:r[2],montant:r[3],note:r[4],match:r[5]}));
+    ui.af.pret=true}catch(e){ui.af.err=e.message||String(e)}
+  render()}
+const afAmexAttr=()=>((S.analyseAttrib||{}).amex)||{};
+function afNom(c){if(!c)return '—';if(c.startsWith('hors:'))return c.slice(5)+' (hors ressources)';const r=list('ressources').find(x=>x.code===c);return r?r.nom:c}
+const afCouvre=(b,e)=>b.per&&b.collab===e.collab&&b.per[0]<=e.date&&e.date<=b.per[1]&&(b.nature==='reel'||(b.nature==='carbpeage'&&(e.cat==='Carburant'||e.cat==='Péage')));
+function afCalcul(){const A=ui.af,at=afAmexAttr();
+  const amex=A.amex.map(e=>Object.assign({},e,{collab:at[e.id]||''}));
+  const octLibres=A.oct.filter(o=>!o.match).map(o=>Object.assign({pris:false},o));
+  const D=[...A.pleo.map(e=>Object.assign({},e)),...amex];
+  D.forEach(e=>{e.doc='';e.docF='';
+    if(e.src==='Amex'&&!e.collab){e.statut='attrib';return}
+    if(e.src==='Amex'&&e.collab==='perso'){e.statut='exclu';return}
+    const bs=A.fact.filter(b=>afCouvre(b,e));const f=bs.find(b=>b.source==='Facture');
+    if(f){e.statut='facture';e.doc=f.num;e.docF=f.fichier}
+    else if(bs.length){e.statut='prefacture';e.doc=bs[0].num;e.docF=bs[0].fichier}
+    else if(e.oct){e.statut='octobre';e.doc='Préfacture octobre 2026'}
+    else{const o=e.src==='Amex'&&octLibres.find(o=>!o.pris&&o.collab===e.collab&&Math.abs(o.montant-e.net)<0.01);
+      if(o){o.pris=true;e.statut='octobre';e.doc='Préfacture octobre 2026'}else e.statut='non'}
+    e.forfait=A.fact.filter(b=>b.nature==='forfait'&&b.collab===e.collab&&b.mois===e.date.slice(0,7)).reduce((s,b)=>s+b.montant,0)});
+  return D.filter(e=>e.statut!=='exclu')}
+const afS=L=>L.reduce((s,e)=>s+e.net,0);
+const afSt=(L,s)=>afS(L.filter(e=>e.statut===s));
+function afBarre(L){const t=afS(L.filter(e=>e.net>0))||1;return '<div style="display:flex;height:8px;border-radius:4px;overflow:hidden;background:var(--bg);margin-top:4px;min-width:90px" aria-hidden="true">'+Object.keys(AF_ST).map(s=>{const v=Math.max(0,afSt(L,s));return v?'<div style="width:'+(v/t*100)+'%;background:'+AF_STC[s]+'"></div>':''}).join('')+'</div>'}
+const afPill=s=>'<span class="pill" style="background:'+AF_STC[s]+';color:#fff;white-space:nowrap">'+esc(AF_ST[s])+'</span>';
+function afFiltrer(D,sauf){const F=ui.af.f;return D.filter(e=>(sauf==='collab'||!F.collab||e.collab===F.collab)&&(sauf==='type'||!F.type||e.cat===F.type)&&(sauf==='statut'||!F.statut||e.statut===F.statut)&&(!F.source||e.src===F.source)&&e.date.slice(0,7)>=F.du&&e.date.slice(0,7)<=F.au&&(!F.q||(e.marchand+' '+(e.detail||'')+' '+afNom(e.collab)).toLowerCase().includes(F.q.toLowerCase())))}
 function vAnalyseFrais(){
-  let h=head('Analyse','Frais Pleo retrouvés dans la facturation',estAdmin?'<label class="btn o" style="cursor:pointer">Importer l\'export Pleo<input type="file" accept=".zip,.xlsx,.xls,.csv" data-afpleo="1" hidden></label><label class="btn o" style="cursor:pointer">Importer les factures (zip PDF)<input type="file" accept=".zip" data-affact="1" hidden></label>':'');
-  if(!ui.af){if(sb&&dbState==='ok')afCharger();return h+'<div class="empty">Chargement…</div>'}if(!ui.af.pret)return h+'<div class="empty">Chargement…</div>';
-  const A=ui.af,F=A.f;F.repas=false;if(!A.pleo.length&&!A.fact.length)return h+'<div class="empty">Aucune donnée. '+(estAdmin?'Importez l\'export Pleo de l\'année et le zip des factures émises.':'L\'administrateur doit importer l\'export Pleo et les factures.')+'</div>';
-  const {P,fact,repas}=afDonnees();const {D,B}=afRappro();
-  const collabs=[...new Set([...D.map(e=>e.collab),...B.map(b=>b.collab).filter(Boolean)])].sort((a,b)=>afNomCollab(a).localeCompare(afNomCollab(b)));
-  h+='<div class="filters"><label class="f">Du<input type="month" data-af="du" value="'+F.du+'"></label><label class="f">Au<input type="month" data-af="au" value="'+F.au+'"></label>'+
-    '<label class="f">Collaborateur<select data-af="collab"><option value="">Tous</option>'+collabs.map(c=>'<option value="'+esc(c)+'"'+(c===F.collab?' selected':'')+'>'+esc(afNomCollab(c))+'</option>').join('')+'</select></label>'+
-    '<label class="f">Type de frais<select data-af="type"><option value="">Tous</option>'+AF_TYPES_L.map(t=>'<option'+(t===F.type?' selected':'')+'>'+esc(t)+'</option>').join('')+'</select></label>'+
-    '<div class="row" style="align-self:end"><button class="btn o sm" data-act="afXlsx">Export Excel</button></div></div>';
-  const exclus=[...new Set([...A.pleo.map(e=>afCollabPleo(e)),...A.fact.filter(x=>x.est_frais).map(x=>afCollabFacture(x))])].filter(afExclu).sort((a,b)=>afNomCollab(a).localeCompare(afNomCollab(b)));
-  h+='<details class="card"><summary style="cursor:pointer;font-weight:700;color:var(--navy)">Comment lire cette page</summary><ul class="small" style="margin:6px 0 0;padding-left:18px">'+
-    '<li><b>Trouvée en facturé</b> : la dépense Pleo tombe dans une période refacturée au même collaborateur (ligne « Frais de déplacement du … au … » ou « Frais de mission ») ; pour le carburant et le péage, une ligne « carburant et péage » du mois suffit.</li>'+
-    '<li><b>En préfacture</b> : même règle, mais la période n\'apparaît que sur une préfacture.</li><li><b>Non trouvée</b> : aucune refacturation de frais réels ne couvre la date de la dépense.</li>'+
-    '<li>Les forfaits (barème FRAIS par jour, per diem, compléments) ne remboursent pas une dépense précise : ils sont listés à part, dans « Ce qui a été facturé ».</li>'+
-    '<li>Seuls ces six types sont analysés : carburant, hôtel, train, péage, billet d\'avion, bus / taxi / VTC. Repas et autres dépenses ne sont pas importés. Cautions rendues neutralisées.'+(exclus.length?' Collaborateurs écartés : '+exclus.map(c=>esc(afNomCollab(c).replace(' (hors ressources)',''))+(estAdmin?' <button class="btn g sm" style="padding:0 4px" data-act="afExclure" data-v="'+esc(c)+'" data-x="0" title="Réintégrer" aria-label="Réintégrer '+esc(afNomCollab(c))+'">×</button>':'')).join(', ')+'.':'')+'</li></ul></details>';
-  const tot=afSom(D);
-  h+='<section class="kpis">'+kpi('Dépenses Pleo',eur2(tot),D.length+' dépenses')+kpi('Trouvées en facturé',eur2(afSt(D,'facture')),tot?Math.round(afSt(D,'facture')/tot*100)+' % du montant':'')+kpi('En préfacture',eur2(afSt(D,'prefacture')),D.filter(e=>e.statut==='prefacture').length+' dépenses')+kpi('Non trouvées',eur2(afSt(D,'non')),D.filter(e=>e.statut==='non').length+' dépenses')+'</section>';
+  let h=head('Analyse','Frais non facturés à Mecalux',ui.af&&ui.af.pret?'<button class="btn o" data-act="afXlsx">Export Excel</button>':'');
+  if(!ui.af||!ui.af.charge){if(sb&&dbState==='ok')afCharger();return h+'<div class="empty">Chargement…</div>'}
+  if(ui.af.err)return h+'<div class="empty">Analyse illisible : '+esc(ui.af.err)+'</div>';
+  if(!ui.af.pret)return h+'<div class="empty">Déchiffrement des données…</div>';
+  const A=ui.af,F=A.f,D=afCalcul(),L=afFiltrer(D);
+  const collabs=[...new Set(D.map(e=>e.collab).filter(Boolean))].sort((a,b)=>afNom(a).localeCompare(afNom(b)));
+  const tot=afS(L),totA=tot-afSt(L,'attrib'),pc=v=>totA?' · '+nf(Math.round(v/totA*1000)/10)+' %':'';
+  h+='<div class="note i small" style="margin:0 0 12px">Analyse arrêtée au 30/09/2026 (les préfactures d\'octobre sont déjà envoyées). Sources : '+esc(A.meta.sources)+'. Exclus : '+esc(A.meta.exclus.join(', '))+'. Types suivis : hôtel, location de voiture, carburant, péage, train, avion, bus / taxi / VTC.</div>';
+  h+='<div class="filters"><label class="f">Du<input type="month" min="2026-01" max="2026-09" data-af="du" value="'+F.du+'"></label><label class="f">Au<input type="month" min="2026-01" max="2026-09" data-af="au" value="'+F.au+'"></label>'+
+    '<label class="f">Collaborateur<select data-af="collab"><option value="">Tous</option>'+collabs.map(c=>'<option value="'+esc(c)+'"'+(c===F.collab?' selected':'')+'>'+esc(afNom(c))+'</option>').join('')+'</select></label>'+
+    '<label class="f">Type<select data-af="type"><option value="">Tous</option>'+AF_TYPES.map(t=>'<option'+(t===F.type?' selected':'')+'>'+esc(t)+'</option>').join('')+'</select></label>'+
+    '<label class="f">Statut<select data-af="statut"><option value="">Tous</option>'+Object.keys(AF_ST).map(s=>'<option value="'+s+'"'+(s===F.statut?' selected':'')+'>'+esc(AF_ST[s])+'</option>').join('')+'</select></label>'+
+    '<label class="f">Source<select data-af="source"><option value="">Pleo + Amex</option><option'+(F.source==='Pleo'?' selected':'')+'>Pleo</option><option'+(F.source==='Amex'?' selected':'')+'>Amex</option></select></label>'+
+    '<label class="f">Recherche<input type="search" data-af="q" value="'+esc(F.q)+'" placeholder="marchand, nom…"></label>'+
+    ((F.collab||F.type||F.statut||F.source||F.q||F.du!=='2026-01'||F.au!=='2026-09')?'<div class="row" style="align-self:end"><button class="btn o sm" data-act="afRaz">Effacer les filtres</button></div>':'')+'</div>';
+  const nAt=D.filter(e=>e.statut==='attrib');
+  h+='<section class="kpis">'+kpi('Dépenses analysées',eur2(tot),L.length+' dépense'+(L.length>1?'s':'')+(totA!==tot?' · '+eur2(totA)+' attribuées':''))+kpi('En facture',eur2(afSt(L,'facture')),'factures émises'+pc(afSt(L,'facture')))+kpi('En préfacture Zakia',eur2(afSt(L,'prefacture')),'préfactures'+pc(afSt(L,'prefacture')))+kpi('Facturées en octobre',eur2(afSt(L,'octobre')),'préfactures d\'octobre'+pc(afSt(L,'octobre')))+
+    '<div class="kpi" style="border-color:var(--bad)"><span class="l">Non trouvées</span><span class="v" style="color:var(--bad)">'+eur2(afSt(L,'non'))+'</span><span class="s">'+L.filter(e=>e.statut==='non').length+' dépenses'+pc(afSt(L,'non'))+'</span></div>'+
+    (nAt.length?kpi('Amex à attribuer',eur2(afS(nAt)),nAt.length+' ligne'+(nAt.length>1?'s':'')+' sans collaborateur'):'')+'</section>';
   // par type
-  const autres=D.filter(e=>e.type==='Autres');const sousA={};autres.forEach(e=>sousA[e.categorie]=(sousA[e.categorie]||0)+e.net);
-  h+='<section class="card"><div class="card-h"><h2 style="margin:0">Par type de frais</h2><span class="small muted">Cliquez sur un type pour filtrer le détail.</span></div><div class="scroll"><table class="tbl"><thead><tr><th>Type</th><th class="n">Dépenses</th><th class="n">Total Pleo</th><th class="n">Trouvé en facturé</th><th class="n">En préfacture</th><th class="n">Non trouvé</th><th style="width:140px">Répartition</th></tr></thead><tbody>'+
-    AF_TYPES_L.map(t=>{const L=D.filter(e=>e.type===t);const tt=afSom(L);return '<tr'+(t===F.type?' style="background:var(--bg)"':'')+'><td><button class="btn g sm" style="font-weight:700;padding:2px 4px" data-act="afType" data-v="'+esc(t)+'">'+esc(t)+'</button>'+(t==='Autres'&&autres.length?'<div class="small muted">'+Object.entries(sousA).sort((a,b)=>b[1]-a[1]).map(([k,v])=>esc(k)+' '+eur2(v)).join(' · ')+'</div>':'')+'</td><td class="n">'+L.length+'</td><td class="n" style="font-weight:700">'+eur2(tt)+'</td><td class="n" style="color:var(--ok)">'+eur2(afSt(L,'facture'))+'</td><td class="n">'+eur2(afSt(L,'prefacture'))+'</td><td class="n" style="font-weight:800;color:var(--bad)">'+eur2(afSt(L,'non'))+'</td><td>'+afBarre(L)+(tt?'<div class="small muted">'+Math.round(afSt(L,'facture')/tt*100)+' % trouvé</div>':'')+'</td></tr>'}).join('')+
-    '<tr style="font-weight:800;background:var(--bg)"><td>Total</td><td class="n">'+D.length+'</td><td class="n">'+eur2(tot)+'</td><td class="n">'+eur2(afSt(D,'facture'))+'</td><td class="n">'+eur2(afSt(D,'prefacture'))+'</td><td class="n" style="color:var(--bad)">'+eur2(afSt(D,'non'))+'</td><td>'+afBarre(D)+'</td></tr></tbody></table></div>'+
-    '<p class="small muted" style="margin:0"><span style="color:var(--ok)">■</span> trouvé en facturé · <span style="color:#C9A227">■</span> en préfacture · <span style="color:var(--bad)">■</span> non trouvé</p></section>';
+  const LT=afFiltrer(D,'type'),sts=Object.keys(AF_ST).filter(s=>D.some(e=>e.statut===s));
+  const cel=(Lx,t,s)=>{const v=afSt(Lx,s);return '<td class="n">'+(v?'<button class="lnk" data-act="afFiltre" data-t="'+esc(t||'')+'" data-s="'+s+'">'+eur2(v)+'</button>':'<span class="muted">—</span>')+'</td>'};
+  h+='<section class="card"><h2 style="margin:0 0 8px">Par type de frais</h2><div class="scroll"><table class="tbl"><thead><tr><th>Type</th><th class="n">Total</th>'+sts.map(s=>'<th class="n">'+esc(AF_ST[s])+'</th>').join('')+'<th>Répartition</th></tr></thead><tbody>'+
+    AF_TYPES.map(t=>{const Lx=LT.filter(e=>e.cat===t);if(!Lx.length)return '';return '<tr'+(F.type===t?' style="background:var(--bg)"':'')+'><td><button class="lnk" data-act="afFiltre" data-t="'+esc(t)+'" data-s=""><b>'+esc(t)+'</b></button></td><td class="n" style="font-weight:700">'+eur2(afS(Lx))+'</td>'+sts.map(s=>cel(Lx,t,s)).join('')+'<td>'+afBarre(Lx)+'</td></tr>'}).join('')+
+    '<tr style="font-weight:800"><td>Total</td><td class="n">'+eur2(afS(LT))+'</td>'+sts.map(s=>'<td class="n">'+eur2(afSt(LT,s))+'</td>').join('')+'<td>'+afBarre(LT)+'</td></tr></tbody></table></div>'+
+    '<div class="row small" style="gap:14px;margin-top:8px;flex-wrap:wrap">'+sts.map(s=>'<span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:'+AF_STC[s]+'"></span> '+esc(AF_ST[s])+'</span>').join('')+'</div></section>';
   // par collaborateur
-  const forf=c=>afSom(B.filter(b=>b.collab===c&&b.nature==='forfait'),'montant'),reel=c=>afSom(B.filter(b=>b.collab===c&&b.nature!=='forfait'),'montant');
-  const lc=collabs.map(c=>({c,L:D.filter(e=>e.collab===c)})).sort((a,b)=>afSt(b.L,'non')-afSt(a.L,'non'));
-  h+='<section class="card"><div class="card-h"><h2 style="margin:0">Par collaborateur : non trouvé par type</h2><span class="small muted">Montant non trouvé, et en gris le total Pleo du type. Cliquez sur un nom pour son détail.</span></div><div class="scroll"><table class="tbl"><thead><tr><th>Collaborateur</th>'+AF_TYPES_L.map(t=>'<th class="n">'+esc(t)+'</th>').join('')+'<th class="n">Total Pleo</th><th class="n">Trouvé</th><th class="n">Non trouvé</th><th class="n">Frais réels facturés</th><th class="n">Forfaits facturés</th></tr></thead><tbody>'+
-    lc.map(({c,L})=>'<tr'+(c===F.collab?' style="background:var(--bg)"':'')+'><td><button class="btn g sm" data-act="afCollab" data-v="'+esc(c)+'" style="font-weight:700;padding:2px 4px;text-align:left">'+esc(afNomCollab(c))+'</button>'+(estAdmin&&c?' <button class="btn g sm" style="padding:0 4px;opacity:.6" data-act="afExclure" data-v="'+esc(c)+'" data-x="1" title="Écarter de l\'analyse">Écarter</button>':'')+'</td>'+
-      AF_TYPES_L.map(t=>{const Lt=L.filter(e=>e.type===t);const tt=afSom(Lt),nn=afSt(Lt,'non');return '<td class="n">'+(tt?(nn?'<b style="color:var(--bad)">'+eur2(nn)+'</b>':'<span style="color:var(--ok)">✓</span>')+'<div class="small muted">'+eur2(tt)+'</div>':'<span class="muted">·</span>')+'</td>'}).join('')+
-      '<td class="n" style="font-weight:700">'+eur2(afSom(L))+'</td><td class="n" style="color:var(--ok)">'+eur2(afSt(L,'facture')+afSt(L,'prefacture'))+'</td><td class="n" style="font-weight:800;color:var(--bad)">'+eur2(afSt(L,'non'))+'</td><td class="n">'+eur2(reel(c))+'</td><td class="n">'+eur2(forf(c))+'</td></tr>').join('')+'</tbody></table></div>'+
-    '<p class="small muted" style="margin:0">« Trouvé » inclut les préfactures. « Frais réels facturés » : lignes « Frais de déplacement du … au … », « Frais de mission » et « carburant et péage » dont la période recoupe la période choisie. « Forfaits facturés » : barème FRAIS par jour, per diem et compléments, au mois de prestation.</p></section>';
+  const LC=afFiltrer(D,'collab');const cs=[...new Set(LC.map(e=>e.collab))].map(c=>({c,L:LC.filter(e=>e.collab===c)})).sort((a,b)=>afSt(b.L,'non')-afSt(a.L,'non'));
+  h+='<section class="card"><h2 style="margin:0 0 8px">Par collaborateur</h2><div class="scroll"><table class="tbl"><thead><tr><th>Collaborateur</th><th class="n">Total</th>'+sts.map(s=>'<th class="n">'+esc(AF_ST[s])+'</th>').join('')+'<th class="n">% non trouvé</th><th>Répartition</th></tr></thead><tbody>'+
+    cs.map(({c,L:Lx})=>'<tr'+(F.collab===c?' style="background:var(--bg)"':'')+'><td><button class="lnk" data-act="afCollab" data-v="'+esc(c)+'"><b>'+esc(c?afNom(c):'Amex sans collaborateur')+'</b></button></td><td class="n" style="font-weight:700">'+eur2(afS(Lx))+'</td>'+sts.map(s=>{const v=afSt(Lx,s);return '<td class="n">'+(v?eur2(v):'<span class="muted">—</span>')+'</td>'}).join('')+'<td class="n">'+(afS(Lx)?nf(Math.round(afSt(Lx,'non')/afS(Lx)*1000)/10)+' %':'—')+'</td><td>'+afBarre(Lx)+'</td></tr>').join('')+'</tbody></table></div></section>';
   // détail
-  const Dc=D.filter(e=>(!F.collab||e.collab===F.collab)&&(!F.type||e.type===F.type));const Bc=B.filter(b=>!F.collab||b.collab===F.collab);
-  const titre=[F.collab?afNomCollab(F.collab):'',F.type||''].filter(Boolean).join(' · ');
-  h+='<section class="card"><div class="card-h"><h2 style="margin:0">Ce qui a été facturé'+(F.collab?' · '+esc(afNomCollab(F.collab)):'')+'</h2>'+(F.collab||F.type?'<button class="btn g sm" data-act="afCollab" data-v="">Tout afficher</button>':'')+'</div><div class="scroll" style="max-height:460px"><table class="tbl"><thead><tr><th>Facture</th><th>Collaborateur</th><th>Nature</th><th>Période</th><th>Libellé</th><th class="n">Facturé</th><th class="n">Pleo trouvé dans la période</th></tr></thead><tbody>'+
-    Bc.slice().sort((a,b)=>String(b.per?b.per[0]:b.mois).localeCompare(String(a.per?a.per[0]:a.mois))).map(b=>'<tr><td style="white-space:nowrap"><b>'+esc(b.num)+'</b><div class="small muted">'+esc(b.type)+'</div><button class="btn o sm" style="margin-top:3px" data-act="afVoir" data-v="'+esc(b.fichier||'')+'" data-n="'+esc(b.num)+'">Voir</button></td><td class="small">'+esc(b.collab?afNomCollab(b.collab):'Non attribué')+'</td><td class="small">'+AF_NATURES[b.nature]+'</td><td class="small" style="white-space:nowrap">'+(b.per?dateFr(b.per[0])+' → '+dateFr(b.per[1]):(b.mois?moisLabel(b.mois):''))+'</td><td class="small">'+esc(b.description||'')+'</td><td class="n" style="font-weight:700">'+eur2(b.montant)+'</td><td class="n">'+(b.nature==='forfait'?'<span class="muted">—</span>':eur2(b.pleo)+'<div class="small muted">'+b.nPleo+' dépense'+(b.nPleo>1?'s':'')+'</div>')+'</td></tr>').join('')+'</tbody></table></div>'+
-    '<p class="small muted" style="margin:0">Quand le montant facturé dépasse le Pleo trouvé, le reste correspond en général à des frais avancés par le consultant (hors carte Pleo).</p></section>';
-  const nonT=Dc.filter(e=>e.statut==='non').sort((a,b)=>F.tri==='date'?String(b.date).localeCompare(String(a.date)):b.net-a.net);
-  h+='<section class="card"><div class="card-h"><h2 style="margin:0">Dépenses Pleo non trouvées'+(titre?' · '+esc(titre):'')+'</h2><div class="row"><span class="small muted">'+nonT.length+' dépenses · '+eur2(afSom(nonT))+'</span><select data-af="tri" aria-label="Tri"><option value="net"'+(F.tri!=='date'?' selected':'')+'>Plus gros montants</option><option value="date"'+(F.tri==='date'?' selected':'')+'>Plus récentes</option></select></div></div>'+
-    '<div class="scroll" style="max-height:520px"><table class="tbl"><thead><tr><th>Date</th><th>Collaborateur</th><th>Type</th><th>Marchand</th><th>Note</th><th class="n">Montant</th></tr></thead><tbody>'+
-    nonT.slice(0,300).map(e=>'<tr><td>'+dateFr(e.date)+'</td><td class="small">'+esc(afNomCollab(e.collab).replace(' (hors ressources)',' *'))+'</td><td class="small">'+esc(e.type==='Autres'?e.categorie:e.type)+'</td><td>'+esc(estIdTech(e.marchand)?(e.categorie_pleo||'—'):e.marchand)+'</td><td class="small muted">'+esc(e.note||'')+'</td><td class="n" style="font-weight:600">'+eur2(e.net)+(e.partiel?'<div class="small muted">après remboursement partiel</div>':'')+'</td></tr>').join('')+'</tbody></table></div>'+(nonT.length>300?'<p class="small muted" style="margin:0">300 premières lignes affichées ; l\'export Excel contient tout.</p>':'')+'</section>';
-  const trouv=Dc.filter(e=>e.statut!=='non');
-  if(trouv.length)h+='<details class="card"><summary style="cursor:pointer;font-weight:800;color:var(--navy)">Dépenses Pleo trouvées en facturé'+(titre?' · '+esc(titre):'')+' · '+trouv.length+' dépenses, '+eur2(afSom(trouv))+'</summary><div class="scroll" style="max-height:460px;margin-top:8px"><table class="tbl"><thead><tr><th>Date</th><th>Collaborateur</th><th>Type</th><th>Marchand</th><th class="n">Montant</th><th>Facture</th></tr></thead><tbody>'+
-    trouv.sort((a,b)=>String(b.date).localeCompare(String(a.date))).slice(0,400).map(e=>'<tr><td>'+dateFr(e.date)+'</td><td class="small">'+esc(afNomCollab(e.collab))+'</td><td class="small">'+esc(e.type==='Autres'?e.categorie:e.type)+'</td><td>'+esc(estIdTech(e.marchand)?(e.categorie_pleo||'—'):e.marchand)+'</td><td class="n">'+eur2(e.net)+'</td><td class="small">'+esc(e.doc)+(e.statut==='prefacture'?' <span class="pill">préfacture</span>':'')+'</td></tr>').join('')+'</tbody></table></div></details>';
-  // cautions
-  const aVerifier=e=>e.categorie==='Location de voiture'&&e.montant>=1000&&!e.paire;
-  const pairs=A.pleo.filter(e=>e.paire&&e.montant<0).map(r=>({r,d:A.pleo.find(x=>x.id===r.paire)})).filter(x=>x.d);const part=A.pleo.filter(e=>e.partiel).map(r=>({r,d:A.pleo.find(x=>x.id===r.partiel)})).filter(x=>x.d);
-  const susp=P.filter(aVerifier);
-  h+='<section class="card"><div class="card-h"><h2 style="margin:0">Cautions et remboursements</h2></div><p class="small muted" style="margin:0">Un montant positif dans Pleo (caution rendue, annulation) est rapproché de la dépense d\'origine : même collaborateur, même marchand, même montant, dans les 180 jours. La paire est neutralisée. Un remboursement partiel est déduit.</p><div class="scroll"><table class="tbl"><thead><tr><th>Collaborateur</th><th>Marchand</th><th>Débit</th><th>Remboursement</th><th class="n">Montant</th><th>Traitement</th></tr></thead><tbody>'+
-    pairs.concat(part).map(({r,d})=>'<tr><td class="small">'+esc(afNomCollab(afCollabPleo(r)))+'</td><td>'+esc(d.marchand)+'</td><td>'+dateFr(d.date)+' · '+eur2(d.montant)+'</td><td>'+dateFr(r.date)+' · '+eur2(-r.montant)+'</td><td class="n">'+eur2(d.montant+r.montant)+'</td><td><span class="pill'+(r.paire?' ok':'')+'">'+(r.paire?'Neutralisée':'Retenue de '+eur2(d.montant+r.montant))+'</span></td></tr>').join('')+
-    '</tbody></table></div>'+(susp.length?'<h3 style="margin:6px 0 0">À vérifier : locations de 1 000 € ou plus sans remboursement</h3><ul class="small" style="margin:4px 0 0">'+susp.map(e=>'<li>'+dateFr(e.date)+' · '+esc(afNomCollab(e.collab))+' · '+esc(e.marchand)+' · <b>'+eur2(e.montant)+'</b>'+(e.note?' · '+esc(e.note):'')+'</li>').join('')+'</ul>':'')+'</section>';
-  // attribution
-  const sans=fact.filter(x=>!x.collab);const optC=(v)=>'<option value="">— choisir —</option>'+list('ressources').sort((a,b)=>a.nom.localeCompare(b.nom)).map(r=>'<option value="'+r.code+'"'+(afRes(v)===r.id?' selected':'')+'>'+esc(r.nom)+' ('+esc(r.code)+')</option>').join('')+[...new Set(P.map(e=>e.collab).filter(c=>c.startsWith('hors:')))].map(c=>'<option value="'+esc(c)+'"'+(v===c?' selected':'')+'>'+esc(afNomCollab(c))+'</option>').join('');
-  
-  const tris=[...new Set(A.fact.map(x=>x.trigramme).filter(Boolean))].sort();
-  h+='<details class="card"'+(sans.length?' open':'')+'><summary style="cursor:pointer;font-weight:800;color:var(--navy)">Attribution des factures et des dépenses'+(sans.length?' · <span style="color:var(--bad)">'+eur2(afSom(sans,'montant'))+' de frais facturés sans collaborateur</span>':'')+'</summary>'+
-    (sans.length?'<h3>Frais facturés sans collaborateur</h3><p class="small muted" style="margin:0">Une ligne par frais facturé. « Voir » ouvre la facture ; le choix du collaborateur ne s\'applique qu\'à la ligne.</p><div class="scroll"><table class="tbl"><thead><tr><th>Facture</th><th>Mois</th><th>Libellé</th><th class="n">Montant</th><th>Sur la même facture</th><th>Collaborateur</th></tr></thead><tbody>'+sans.slice().sort((a,b)=>b.montant-a.montant).map(x=>{const autres=[...new Set((A.parNum[x.num]||[]).map(y=>afCollabFacture(y)).filter(Boolean))];
-      return '<tr><td style="white-space:nowrap"><b>'+esc(x.num)+'</b><div class="small muted">'+esc(x.type)+(x.contrat?' · '+esc(x.contrat):'')+'</div><button class="btn o sm" style="margin-top:4px" data-act="afVoir" data-v="'+esc(x.fichier||'')+'" data-n="'+esc(x.num)+'">Voir</button></td><td class="small">'+(x.mois?moisLabel(x.mois):'')+'</td><td class="small">'+esc(x.description||'')+'</td><td class="n" style="font-weight:700">'+eur2(x.montant)+'</td><td class="small">'+(autres.length?autres.map(c=>esc(afNomCollab(c).replace(' (hors ressources)',''))).join('<br>'):'<span class="muted">—</span>')+'</td><td><select '+(estAdmin?'':'disabled ')+'data-afmap="ligne" data-k="'+esc(x.id)+'" aria-label="Collaborateur de la ligne">'+optC('')+'</select></td></tr>'}).join('')+'</tbody></table></div>':'<p class="small muted">Tous les frais facturés sont rattachés à un collaborateur.</p>')+
-'<h3>Trigrammes des factures</h3><div class="row" style="flex-wrap:wrap;gap:10px">'+tris.map(t=>{const A2=afAttr();const v=A2.tri[t]||AF_TRI_DEFAUT[t]||t;return '<label class="f" style="min-width:210px">'+esc(t)+'<select '+(estAdmin?'':'disabled ')+'data-afmap="tri" data-k="'+esc(t)+'">'+optC(v)+'</select></label>'}).join('')+'</div>'+
-    '<h3>Titulaires des cartes Pleo</h3><div class="row" style="flex-wrap:wrap;gap:10px">'+[...new Set(A.pleo.map(e=>e.proprietaire))].sort().map(o=>{const c=afCollabPleo({proprietaire:o});return '<label class="f" style="min-width:210px">'+esc(o)+'<select '+(estAdmin?'':'disabled ')+'data-afmap="owner" data-k="'+esc(afN(o))+'">'+optC(c)+'<option value="hors:'+esc(o)+'"'+(c==='hors:'+o?' selected':'')+'>Hors ressources</option></select></label>'}).join('')+'</div></details>';
+  const Ld=L.slice().sort((a,b)=>b.date.localeCompare(a.date)),MAX=500;
+  h+='<section class="card"><div class="card-h"><h2 style="margin:0">Détail des dépenses'+(F.statut?' · '+esc(AF_ST[F.statut]):'')+'</h2><span class="small muted">'+Ld.length+' dépense'+(Ld.length>1?'s':'')+' · '+eur2(afS(Ld))+(Ld.length>MAX?' · '+MAX+' premières affichées':'')+'</span></div>'+
+    '<div class="scroll" style="max-height:620px"><table class="tbl"><thead><tr><th>Date</th><th>Source</th><th>Collaborateur</th><th>Type</th><th>Marchand</th><th class="n">Montant</th><th>Statut</th><th>Document</th><th class="n" title="Lignes forfaitaires (per diem, barème) facturées au collaborateur ce mois-là">Forfait facturé ce mois</th></tr></thead><tbody>'+
+    Ld.slice(0,MAX).map(e=>'<tr><td style="white-space:nowrap">'+dateFr(e.date)+'</td><td class="small">'+e.src+'</td><td class="small">'+(e.src==='Amex'?afSelAmex(e):esc(afNom(e.collab)))+'</td><td class="small">'+esc(e.cat)+'</td><td>'+esc(e.marchand)+(e.detail?'<div class="small muted">'+esc(e.detail)+'</div>':'')+(e.maroc?'<div class="small muted">Maroc</div>':'')+'</td><td class="n" style="font-weight:600">'+eur2(e.net)+'</td><td>'+afPill(e.statut)+'</td><td class="small">'+esc(e.doc)+'</td><td class="n small">'+(e.forfait?eur2(e.forfait):'<span class="muted">—</span>')+'</td></tr>').join('')+
+    '</tbody></table></div></section>';
+  // Amex à attribuer
+  if(nAt.length)h+='<details class="card"'+(F.source==='Amex'?' open':'')+'><summary style="cursor:pointer;font-weight:800;color:var(--navy)">Carte Amex : '+nAt.length+' dépense'+(nAt.length>1?'s':'')+' à attribuer · '+eur2(afS(nAt))+'</summary><p class="small muted">Les relevés Amex ne disent pas pour qui la dépense a été faite. Choisissez le collaborateur : la dépense est alors rapprochée des factures, des préfactures et d\'octobre. « Personnel / hors Mecalux » l\'écarte de l\'analyse.</p>'+
+    '<div class="scroll" style="max-height:520px"><table class="tbl"><thead><tr><th>Date</th><th>Type</th><th>Marchand</th><th class="n">Montant</th><th>Collaborateur</th></tr></thead><tbody>'+
+    nAt.sort((a,b)=>a.date.localeCompare(b.date)).map(e=>'<tr><td style="white-space:nowrap">'+dateFr(e.date)+'</td><td class="small">'+esc(e.cat)+'</td><td>'+esc(e.marchand)+(e.detail?'<div class="small muted">'+esc(e.detail)+'</div>':'')+(e.passager?'<div class="small muted">'+esc(e.passager)+'</div>':'')+(e.maroc?'<div class="small muted">Maroc</div>':'')+'</td><td class="n">'+eur2(e.net)+'</td><td>'+afSelAmex(e)+'</td></tr>').join('')+'</tbody></table></div></details>';
+  // facturé
+  const FB=A.fact.filter(b=>(!F.collab||b.collab===F.collab)&&b.nature!=='forfait').sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+  h+='<details class="card"><summary style="cursor:pointer;font-weight:800;color:var(--navy)">Lignes de frais facturées (au réel, carburant et péage) · '+FB.length+' lignes · '+eur2(FB.reduce((s,b)=>s+b.montant,0))+'</summary><div class="scroll" style="max-height:520px;margin-top:8px"><table class="tbl"><thead><tr><th>Document</th><th>Date</th><th>Collaborateur</th><th>Période couverte</th><th>Libellé</th><th class="n">Montant</th><th class="n">Dépenses couvertes</th></tr></thead><tbody>'+
+    FB.map(b=>{const cv=D.filter(e=>afCouvre(b,e));return '<tr><td style="white-space:nowrap"><b>'+esc(b.num)+'</b><div class="small muted">'+esc(b.source)+'</div></td><td>'+(b.date?dateFr(b.date):'')+'</td><td class="small">'+esc(b.collab?afNom(b.collab):'Non attribué')+'</td><td class="small">'+(b.per?dateFr(b.per[0])+' → '+dateFr(b.per[1]):'<span class="muted">—</span>')+(b.nature==='carbpeage'?'<div class="muted">carburant et péage</div>':'')+'</td><td class="small">'+esc(b.lib)+'</td><td class="n">'+eur2(b.montant)+'</td><td class="n small">'+(cv.length?eur2(afS(cv))+'<div class="muted">'+cv.length+' dép.</div>':'<span class="muted">—</span>')+'</td></tr>'}).join('')+'</tbody></table></div></details>';
+  // octobre
+  const O=A.oct.filter(o=>!F.collab||o.collab===F.collab);
+  h+='<details class="card"><summary style="cursor:pointer;font-weight:800;color:var(--navy)">Frais facturés dans les préfactures d\'octobre · '+O.length+' lignes · '+eur2(O.reduce((s,o)=>s+o.montant,0))+'</summary><p class="small muted">Une ligne d\'octobre est rapprochée d\'une dépense de septembre ou avant au même montant exact.</p><div class="scroll" style="max-height:420px"><table class="tbl"><thead><tr><th>Collaborateur</th><th>Libellé</th><th>Type</th><th class="n">Montant</th><th>Dépense retrouvée</th></tr></thead><tbody>'+
+    O.map(o=>{const e=o.match&&A.pleo.find(x=>x.id===o.match);return '<tr><td class="small">'+esc(afNom(o.collab))+'</td><td>'+esc(o.lib)+(o.note?'<div class="small muted">'+esc(o.note)+'</div>':'')+'</td><td class="small">'+esc(o.cat||'')+'</td><td class="n">'+eur2(o.montant)+'</td><td class="small">'+(e?dateFr(e.date)+' · '+esc(e.marchand):'<span class="muted">aucune avant octobre</span>')+'</td></tr>'}).join('')+'</tbody></table></div></details>';
+  h+='<details class="card"><summary style="cursor:pointer;font-weight:700;color:var(--navy)">Règles de rapprochement</summary><ul class="small" style="margin:6px 0 0;padding-left:18px">'+
+    '<li><b>En facture / en préfacture Zakia</b> : la dépense tombe dans la période d\'une ligne « frais de déplacement du … au … » refacturée au même collaborateur. Une ligne « carburant et péage » ne couvre que le carburant et le péage. La facture l\'emporte sur la préfacture.</li>'+
+    '<li><b>Facturée en octobre</b> : dépense de septembre ou avant reprise au même montant dans une préfacture d\'octobre du pilotage.</li>'+
+    '<li><b>Non trouvée</b> : aucune des trois. Les lignes forfaitaires (per diem, barème) ne couvrent pas les frais au réel ; elles sont données à titre d\'information dans la dernière colonne.</li>'+
+    '<li>Pleo : les cautions et remboursements sont déduits (paire caution / remboursement neutralisée). Les catégories absentes de l\'export sont déduites du marchand : un plein fait en supermarché peut manquer.</li></ul></details>';
   return h}
-async function afMemo(type,k,v){S.analyseAttrib=afAttr();S.analyseAttrib[type]=Object.assign({},S.analyseAttrib[type],{[k]:v});const {error}=await sb.from(TBL('config')).upsert({id:'analyse_attrib',data:S.analyseAttrib,maj_le:new Date().toISOString()});if(error)handleErr(error);else toast('Attribution enregistrée');render()}
-async function afExport(){const A=ui.af;if(!A)return;let EX;try{toast('Préparation du fichier Excel…');if(!window.ExcelJS)await chargerScript('https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js');EX=window.ExcelJS}catch(e){toast('Export indisponible');return}
-  const {D,B}=afRappro();const F=A.f;const wb=new EX.Workbook();wb.creator='Pilotage équipe Mecalux';
+function afSelAmex(e){const v=afAmexAttr()[e.id]||'';const R=list('ressources').filter(r=>r.code).sort((a,b)=>a.nom.localeCompare(b.nom));
+  return '<select data-afamex="'+esc(e.id)+'"'+(peutPleo?'':' disabled')+' style="max-width:190px"><option value="">— à attribuer —</option>'+R.map(r=>'<option value="'+esc(r.code)+'"'+(v===r.code?' selected':'')+'>'+esc(r.nom)+'</option>').join('')+[...new Set(ui.af.pleo.map(x=>x.collab).filter(c=>c.startsWith('hors:')))].map(c=>'<option value="'+esc(c)+'"'+(v===c?' selected':'')+'>'+esc(afNom(c))+'</option>').join('')+'<option value="perso"'+(v==='perso'?' selected':'')+'>Personnel / hors Mecalux</option></select>'}
+async function afAttribAmex(id,v){const a=Object.assign({},S.analyseAttrib||{});a.amex=Object.assign({},a.amex||{});if(v)a.amex[id]=v;else delete a.amex[id];S.analyseAttrib=a;render();
+  const {error}=await sb.from(TBL('config')).upsert({id:'analyse_attrib',data:a,maj_le:new Date().toISOString()});if(error)handleErr(error);else toast('Attribution enregistrée')}
+async function afExport(){if(!ui.af||!ui.af.pret)return;let EX;try{toast('Préparation du fichier Excel…');if(!window.ExcelJS)await chargerScript('https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js');EX=window.ExcelJS}catch(e){toast('Export indisponible');return}
+  const D=afCalcul(),L=afFiltrer(D),F=ui.af.f;const wb=new EX.Workbook();wb.creator='Pilotage équipe Mecalux';
   const NAVY='FF21324E',PLUM='FF784E61',LIGNE='FFD7DDE5';const fin={style:'thin',color:{argb:LIGNE}};const cadre={top:fin,left:fin,bottom:fin,right:fin};
   const feuille=(nom,titre,entetes,lignes,larg,euros)=>{const ws=wb.addWorksheet(nom,{views:[{state:'frozen',ySplit:3,showGridLines:false}],pageSetup:{paperSize:9,orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0}});
     ws.mergeCells(1,1,1,entetes.length);ws.getCell(1,1).value=titre;ws.getCell(1,1).font={name:'Calibri',size:14,bold:true,color:{argb:NAVY}};ws.getRow(1).height=24;
     const h=ws.getRow(3);h.values=entetes;h.eachCell(c=>{c.font={name:'Calibri',size:10,bold:true,color:{argb:'FFFFFFFF'}};c.fill={type:'pattern',pattern:'solid',fgColor:{argb:NAVY}};c.border=cadre;c.alignment={vertical:'middle',wrapText:true}});h.height=30;
     lignes.forEach(v=>{const r=ws.addRow(v.vals||v);for(let i=1;i<=entetes.length;i++){const c=r.getCell(i);c.font={name:'Calibri',size:10,bold:!!v.fort,color:{argb:v.fort?'FFFFFFFF':'FF1B1C1C'}};c.border=cadre;if(v.fort)c.fill={type:'pattern',pattern:'solid',fgColor:{argb:PLUM}};if(euros.includes(i))c.numFmt='#,##0.00 €;-#,##0.00 €;""'}});
-    ws.columns.forEach((c,i)=>c.width=larg[i]||14);ws.autoFilter={from:{row:3,column:1},to:{row:3,column:entetes.length}};return ws};
-  const per='du '+moisLabel(F.du)+' au '+moisLabel(F.au);const ST={facture:'Trouvée en facturé',prefacture:'En préfacture',non:'Non trouvée'};
-  const ligneT=(lib,L)=>[lib,L.length,afSom(L),afSt(L,'facture'),afSt(L,'prefacture'),afSt(L,'non')];
-  feuille('Par type','Dépenses Pleo retrouvées dans la facturation, par type — '+per,['Type','Dépenses','Total Pleo','Trouvé en facturé','En préfacture','Non trouvé'],[...AF_TYPES_L.map(t=>ligneT(t,D.filter(e=>e.type===t))),{vals:ligneT('Total',D),fort:true}],[24,11,15,17,15,15],[3,4,5,6]);
-  const collabs=[...new Set(D.map(e=>e.collab))].sort((a,b)=>afNomCollab(a).localeCompare(afNomCollab(b)));
-  const lc=collabs.map(c=>{const L=D.filter(e=>e.collab===c);return [afNomCollab(c),...AF_TYPES_L.flatMap(t=>{const Lt=L.filter(e=>e.type===t);return [afSom(Lt),afSt(Lt,'non')]}),afSom(L),afSt(L,'facture')+afSt(L,'prefacture'),afSt(L,'non')]});
-  const totc=lc.reduce((s,l)=>s.map((x,i)=>i?x+l[i]:'Total'),new Array(lc[0]?lc[0].length:1).fill(0));
-  feuille('Par collaborateur','Par collaborateur et par type : total Pleo et non trouvé — '+per,['Collaborateur',...AF_TYPES_L.flatMap(t=>[t+' · total',t+' · non trouvé']),'Total Pleo','Trouvé','Non trouvé'],[...lc,{vals:totc,fort:true}],[28],Array.from({length:AF_TYPES_L.length*2+3},(_,i)=>i+2));
-  feuille('Dépenses Pleo','Dépenses Pleo et statut de refacturation — '+per,['Date','Collaborateur','Type','Catégorie','Marchand','Note','Montant net','Statut','Facture'],D.slice().sort((a,b)=>String(a.date).localeCompare(String(b.date))).map(e=>[new Date(e.date+'T12:00'),afNomCollab(e.collab),e.type,e.categorie,e.marchand,e.note,e.net,ST[e.statut],e.doc]),[11,26,16,20,28,30,12,18,18],[7]).getColumn(1).numFmt='dd/mm/yyyy';
-  feuille('Facturé','Frais facturés (factures, avoirs, préfactures) — '+per,['Document','N°','Date','Contrat','Collaborateur','Nature','Début','Fin','Mois','Libellé','Facturé','Pleo trouvé dans la période'],B.map(b=>[b.type,b.num,b.date?new Date(b.date+'T12:00'):'',b.contrat,b.collab?afNomCollab(b.collab):'Non attribué',AF_NATURES[b.nature],b.per?new Date(b.per[0]+'T12:00'):'',b.per?new Date(b.per[1]+'T12:00'):'',b.mois,b.description,b.montant,b.nature==='forfait'?'':b.pleo]),[12,14,11,15,24,22,11,11,9,60,12,14],[11,12]).eachRow((r,i)=>{if(i>3)[3,7,8].forEach(k=>r.getCell(k).numFmt='dd/mm/yyyy')});
-  const buf=await wb.xlsx.writeBuffer();const url=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));const a=document.createElement('a');a.href=url;a.download='Analyse des frais '+F.du+' à '+F.au+'.xlsx';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000)}
+    ws.columns.forEach((c,i)=>c.width=larg[i]||15);ws.autoFilter={from:{row:3,column:1},to:{row:3,column:entetes.length}}};
+  const per='du '+moisLabel(F.du)+' au '+moisLabel(F.au),S4=['facture','prefacture','octobre','non','attrib'];
+  const lt=(lib,Lx)=>[lib,Lx.length,afS(Lx),...S4.map(s=>afSt(Lx,s))];const ent=['Dépenses','Total',...S4.map(s=>AF_ST[s])];
+  feuille('Par type','Frais non facturés par type — '+per,['Type',...ent],[...AF_TYPES.map(t=>lt(t,L.filter(e=>e.cat===t))),{vals:lt('Total',L),fort:true}],[24,11,15,15,17,17,15,15],[3,4,5,6,7,8]);
+  const cs=[...new Set(L.map(e=>e.collab))].sort((a,b)=>afNom(a).localeCompare(afNom(b)));
+  feuille('Par collaborateur','Frais non facturés par collaborateur — '+per,['Collaborateur',...ent],[...cs.map(c=>lt(c?afNom(c):'Amex sans collaborateur',L.filter(e=>e.collab===c))),{vals:lt('Total',L),fort:true}],[30,11,15,15,17,17,15,15],[3,4,5,6,7,8]);
+  feuille('Détail','Dépenses et statut de refacturation — '+per,['Date','Source','Collaborateur','Type','Marchand','Détail','Montant','Statut','Document','Forfait facturé ce mois'],L.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(e=>[new Date(e.date+'T12:00'),e.src,e.collab?afNom(e.collab):'',e.cat,e.marchand,[e.detail,e.passager,e.maroc?'Maroc':''].filter(Boolean).join(' · '),e.net,AF_ST[e.statut],e.doc,e.forfait||'']),[11,8,26,18,30,30,12,18,16,14],[7,10]);
+  feuille('Facturé','Lignes de frais facturées',['Document','N°','Date','Collaborateur','Nature','Début','Fin','Mois','Libellé','Montant'],ui.af.fact.map(b=>[b.source,b.num,b.date?new Date(b.date+'T12:00'):'',b.collab?afNom(b.collab):'Non attribué',{reel:'Au réel',carbpeage:'Carburant et péage',forfait:'Forfait'}[b.nature]||b.nature,b.per?new Date(b.per[0]+'T12:00'):'',b.per?new Date(b.per[1]+'T12:00'):'',b.mois||'',b.lib,b.montant]),[16,14,11,26,16,11,11,9,50,12],[10]);
+  wb.worksheets.forEach(ws=>ws.eachRow((r,i)=>{if(i>3)r.eachCell(c=>{if(c.value instanceof Date)c.numFmt='dd/mm/yyyy'})}));
+  const buf=await wb.xlsx.writeBuffer();const url=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));const a=document.createElement('a');a.href=url;a.download='Analyse des frais non facturés '+F.du+' à '+F.au+'.xlsx';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000)}
 /* ---------- restitutions : suivi des prestations par projet ---------- */
 function moisPrecedent(){const d=new Date();d.setDate(1);d.setMonth(d.getMonth()-1);return d.toISOString().slice(0,7)}
 function libProjet(p){return String(p.client||'').toUpperCase()+(p.nom?' · '+p.nom:'')}
@@ -2295,12 +2202,9 @@ document.addEventListener('click',async e=>{
       const match=l=>(!F.collab||(F.collab==='?'?!l.rid:l.rid===F.collab))&&(!F.cat||l.cat===F.cat)&&(!F.dec||(F.dec==='trier'?!l.d:l.d===F.dec))&&(!F.proj||(F.proj==='?'?!l.pid:l.pid===F.proj));
       let n=0;P.lignes.filter(match).forEach(l=>{l.pid=v;l.via='manuel';l.mois=l.iso.slice(0,7);n++});toast(n+' ligne'+(n>1?'s':'')+' affectée'+(n>1?'s':''));render();break}
     case'pleoSave':await enregistrerPleo();break;
-    case'afCat':if(ui.af){ui.af.f.cat=ui.af.f.cat===b.dataset.v?'':b.dataset.v;render();const z=document.querySelector('#main h2:nth-of-type(3)');}break;
-    case'afVoir':{const ch=afPdf(b.dataset.v);occupe('Ouverture de la facture…');const {data,error}=await sb.storage.from(BUCKET_J).createSignedUrl(ch,3600);libre();
-      if(error||!data){toast('PDF non disponible : réimportez le zip des factures pour pouvoir les consulter');break}visionneuse('Facture '+esc(b.dataset.n),[{nom:b.dataset.n+'.pdf',url:data.signedUrl}]);break}
-    case'afExclure':if(ui.af){if(b.dataset.x==='1'&&ui.af.f.collab===b.dataset.v)ui.af.f.collab='';await afMemo('exclus',afCle(b.dataset.v),b.dataset.x==='1')}break;
-    case'afType':if(ui.af){ui.af.f.type=ui.af.f.type===b.dataset.v?'':b.dataset.v;render()}break;
-    case'afCollab':if(ui.af&&!b.dataset.v)ui.af.f.type='';if(ui.af){ui.af.f.collab=b.dataset.v;render()}break;
+    case'afFiltre':if(ui.af){const t=b.dataset.t,st=b.dataset.s;if(ui.af.f.type===t&&ui.af.f.statut===st){ui.af.f.type='';ui.af.f.statut=''}else{ui.af.f.type=t;ui.af.f.statut=st}render()}break;
+    case'afCollab':if(ui.af){ui.af.f.collab=ui.af.f.collab===b.dataset.v?'':b.dataset.v;render()}break;
+    case'afRaz':if(ui.af){ui.af.f={collab:'',type:'',statut:'',source:'',du:'2026-01',au:'2026-09',q:''};render()}break;
     case'afXlsx':await afExport();break;
     case'pdValider':{const rid=ui.pdRes,m=ui.pdMois;const c=calculPerdiem(rid,m);
       const ok=await save('perdiem',rid+'_'+m,{ressourceId:rid,mois:m,joursMes:c.jours,taux:c.taux,depensesPerso:c.totPerso,montant:c.montant,detail:{parProjet:c.parProjet,perso:c.perso.map(f=>({id:f.id,date:f.date,marchand:libMarchand(f),montant:num(f.montant)}))},statut:'valide',valideLe:new Date().toISOString(),validePar:session&&session.user.email||''});
@@ -2440,11 +2344,8 @@ document.addEventListener('change',async e=>{
   if(t.dataset.agrempl&&ui.agenda){ui.agenda.remplacer=t.checked;render();return}
   if(t.dataset.pdperso){const f=byId('frais',t.dataset.pdperso);if(f){const ok=await save('frais',f.id,Object.assign({},f,{perso:t.checked}));if(!ok)t.checked=!t.checked;render()}return}
   if(t.dataset.ressEmail){const em=t.dataset.ressEmail;const {error}=await sb.from('mecalux_equipe').update({ressource_id:t.value||null}).eq('email',em);if(error){handleErr(error);return}toast(em+' relié à '+((byId('ressources',t.value)||{}).nom||'aucune ressource'));chargerAcces();return}
-  if(t.dataset.afpleo&&t.files&&t.files[0]){const f=t.files[0];t.value='';await afImporterPleo(f);return}
-  if(t.dataset.affact&&t.files&&t.files[0]){const f=t.files[0];t.value='';await afImporterFactures(f);return}
-  if(t.dataset.afrepas&&ui.af){ui.af.f.repas=t.checked;render();return}
   if(t.dataset.af&&ui.af){ui.af.f[t.dataset.af]=t.value;render();return}
-  if(t.dataset.afmap){await afMemo(t.dataset.afmap,t.dataset.k,t.value);return}
+  if(t.dataset.afamex){await afAttribAmex(t.dataset.afamex,t.value);return}
   if(t.dataset.restvis){ui.restVisibles=t.checked;render();return}
   if(t.dataset.pnom&&ui.pleo){ui.pleo.nom=t.value;return}
   if(t.dataset.pleo){const f=t.files&&t.files[0];t.value='';if(f)chargerFichierPleo(f);return}
