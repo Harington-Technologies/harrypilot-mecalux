@@ -531,7 +531,7 @@ function formPwd(){
 const ROLES={admin:'Admin Harington',superuser:'Super user Harington',harington:'Utilisateur Harington',mecalux:'Utilisateur Mecalux'};
 // Droits par rubrique : réglables par l'admin (page Accès), avec des verrous imposés par la sécurité de la base
 const PROFILS_DROITS=['superuser','harington','mecalux'];
-function verrouDroit(role,k){if(role==='admin')return true;if(k==='acces')return false;
+function verrouDroit(role,k){if(role==='admin')return true;if(k==='acces'||k==='marges')return false;
   if(k==='perdiem'&&role!=='superuser')return false;if((k==='import-pleo'||k==='analyse-frais')&&role==='mecalux')return false;
   if(k==='tableau-de-bord')return true;return null}
 function droit(role,k){const v=verrouDroit(role,k);if(v!==null)return v;const d=(S.droits||{})[role+'|'+k];return d===undefined?true:!!d}
@@ -550,6 +550,7 @@ const ROUTES=[
   ['regles','Règles de frais','regles'],
   ['analyse-frais','Analyse des frais','rest'],
   ['perdiem','Per diem','calc'],
+  ['marges','Marges','rest'],
   ['acces','Accès','acces']
 ];
 function route(){const h=(location.hash||'').slice(1);return h||'tableau-de-bord'}
@@ -572,7 +573,7 @@ function render(){
   try{
     if(r.startsWith('projet-'))html=vProjet(r.slice(7));
     else if(r.startsWith('prefacture-'))html=vPrefacture(r.slice(11));
-    else html=({'tableau-de-bord':vDash,projets:vProjets,ressources:vRessources,planning:vPlanning,calculateur:vCalc,saisie:vSaisie,'import-pleo':vImportPleo,prefactures:vPrefactures,restitutions:vRestitutions,'analyse-frais':vAnalyseFrais,perdiem:vPerdiem,'import-agenda':vImportAgenda,regles:vRegles,acces:vAcces}[r]||vDash)();
+    else html=({'tableau-de-bord':vDash,projets:vProjets,ressources:vRessources,planning:vPlanning,calculateur:vCalc,saisie:vSaisie,'import-pleo':vImportPleo,prefactures:vPrefactures,marges:vMarges,restitutions:vRestitutions,'analyse-frais':vAnalyseFrais,perdiem:vPerdiem,'import-agenda':vImportAgenda,regles:vRegles,acces:vAcces}[r]||vDash)();
   }catch(e){console.error(e);html='<div class="card">Erreur d\'affichage : '+esc(e.message)+'</div>'}
   if(dbState==='login'){location.replace('connexion.html');return}
   if(dbState==='config'){m.innerHTML='<section class="card"><h1>Configuration manquante</h1><p style="margin:0">La configuration Supabase du site (assets/js/config.js) est introuvable.</p></section>';return}
@@ -1417,6 +1418,50 @@ function vPerdiem(){
   h+='<section class="card"><div class="card-h"><h2 style="margin:0">Dépenses Pleo écartées du mois</h2>'+(c.dep.length?'<div class="row"><button class="btn o sm" data-act="pdMasse" data-v="1"'+(c.perso.length===c.dep.length?' disabled':'')+'>Tout marquer personnel</button><button class="btn g sm" data-act="pdMasse" data-v="0"'+(c.perso.length?'':' disabled')+'>Tout démarquer</button></div>':'')+'</div><p class="small muted" style="margin:0">Seules les dépenses écartées à l\'import Pleo (non refacturées à Mecalux) sont listées. Cochez celles qui sont personnelles : elles sont déduites du per diem.</p>'+
     (c.dep.length?'<div class="scroll"><table class="tbl"><thead><tr><th>Date</th><th>Marchand</th><th>Catégorie</th><th>Projet</th><th class="n">Montant</th><th>Personnelle</th></tr></thead><tbody>'+c.dep.map(f=>{const p=byId('projets',f.projetId);return '<tr'+(f.perso?' style="background:#FBF0F4"':'')+'><td>'+dateFr(f.date)+'</td><td>'+esc(libMarchand(f))+'</td><td class="small">'+esc(f.categorie||'')+'</td><td class="small">'+esc(p?libProjet(p):'')+'</td><td class="n">'+eur2(num(f.montant))+'</td><td><label class="row small" style="font-weight:600"><input type="checkbox" data-pdperso="'+f.id+'"'+(f.perso?' checked':'')+'> Personnelle</label></td></tr>'}).join('')+'</tbody></table></div>':'<div class="empty">Aucune dépense Pleo écartée ce mois-ci pour '+esc(r.nom)+'.</div>')+'</section>';
   return h}
+/* ---------- marges : facturé − coût des jours − frais réels − per diem (administrateurs seulement) ---------- */
+async function chargerCouts(){if(ui.coutsCharge||!estAdmin)return;ui.coutsCharge=true;
+  try{const [a,b]=await Promise.all([sb.from('mecalux_couts').select('*'),sb.from('mecalux_couts_params').select('*').eq('id',1).maybeSingle()]);if(a.error)throw a.error;
+    ui.couts=Object.fromEntries((a.data||[]).map(x=>[x.ressource_id,x]));ui.cparams=b.data||{coef:2,mois:13,avantages_tnd:3120,jours:218,taux:3.36}}
+  catch(e){ui.coutsErr=e.message||String(e)}render()}
+function coutJour(rid){const c=(ui.couts||{})[rid],P=ui.cparams||{};if(!c)return null;if(c.cout_jour_eur!=null&&c.cout_jour_eur!=='')return num(c.cout_jour_eur);
+  if(c.salaire_tnd==null||c.salaire_tnd==='')return null;return (num(c.salaire_tnd)*num(P.coef)*num(P.mois)+num(P.avantages_tnd))/num(P.jours)/num(P.taux)}
+function marges(m){const R={};const res={};const manque=new Set();
+  const pr=pid=>R[pid]||(R[pid]={pid,fact:0,jours:0,cout:0,frais:0,pd:0});
+  list('projets').forEach(p=>{const key=pfDocId(p.id,m);const d=pfData(key);if(d.L.length||d.pf)pr(p.id).fact=d.tot});
+  list('calendrier').filter(c=>c.mois===m&&c.jours).forEach(c=>{const j=totalTravaille(resumeJours(c.jours,m));if(!j)return;const cj=coutJour(c.ressourceId);
+    const x=pr(c.projetId);x.jours+=j;if(cj==null)manque.add(c.ressourceId);else x.cout+=j*cj;
+    const r=res[c.ressourceId]||(res[c.ressourceId]={rid:c.ressourceId,jours:0,cout:0,cj,pd:0,projets:{}});r.jours+=j;r.cout+=cj==null?0:j*cj;r.projets[c.projetId]=(r.projets[c.projetId]||0)+j});
+  list('frais').filter(f=>f.mois===m&&f.projetId&&fraisCompte(f)).forEach(f=>{pr(f.projetId).frais+=num(f.montant)});
+  list('perdiem').filter(v=>v.mois===m&&num(v.montant)).forEach(v=>{const pp=(v.detail&&v.detail.parProjet)||{};const tj=Object.values(pp).reduce((a,b)=>a+num(b),0);
+    if(tj)Object.entries(pp).forEach(([pid,j])=>{pr(pid).pd+=num(v.montant)*num(j)/tj});const r=res[v.ressourceId];if(r)r.pd+=num(v.montant)});
+  Object.values(R).forEach(x=>{x.marge=x.fact-x.cout-x.frais-x.pd});
+  return{projets:Object.values(R).filter(x=>x.fact||x.cout||x.frais||x.pd).sort((a,b)=>b.fact-a.fact),res:Object.values(res).sort((a,b)=>b.jours-a.jours),manque:[...manque]}}
+function vMarges(){if(!estAdmin)return head('Administration','Marges')+'<div class="empty">Réservé aux administrateurs.</div>';
+  if(!ui.couts){chargerCouts();return head('Administration','Marges')+(ui.coutsErr?'<div class="empty">Coûts illisibles : '+esc(ui.coutsErr)+'</div>':'<div class="empty">Chargement des coûts…</div>')}
+  const m=ui.mgMois||(ui.mgMois=moisPrecedent());const M=marges(m);const T=M.projets.reduce((t,x)=>{['fact','jours','cout','frais','pd','marge'].forEach(k=>t[k]+=x[k]);return t},{fact:0,jours:0,cout:0,frais:0,pd:0,marge:0});
+  const pct=(a,b)=>b?nf(Math.round(a/b*1000)/10)+' %':'—';const col=v=>v<0?'color:var(--bad);font-weight:700':'font-weight:700;color:var(--navy)';
+  let h=head('Administration','Marges');
+  h+='<div class="filters"><label class="f">Mois<input type="month" data-ui="mgMois" value="'+m+'"></label><div class="note i small" style="flex:1;min-width:260px">Marge = facturé HT (préfacture du mois) − coût des jours travaillés (coût journalier × jours saisis) − frais réels du mois − per diem validés. Visible par les administrateurs seulement.</div></div>';
+  if(M.manque.length)h+='<div class="note small" style="margin:0 0 12px;background:#FBF0D9;color:#6B4700">Coût journalier manquant pour : '+M.manque.map(r=>esc((byId('ressources',r)||{}).nom||r)).join(', ')+'. Leurs jours sont comptés sans coût : renseignez-le plus bas.</div>';
+  h+='<section class="kpis">'+kpi('Facturé HT',eur2(T.fact),M.projets.length+' projet'+(M.projets.length>1?'s':''))+kpi('Coût des jours',eur2(T.cout),nf(T.jours)+' j travaillés')+kpi('Frais réels + per diem',eur2(T.frais+T.pd),'frais '+eur2(T.frais)+' · per diem '+eur2(T.pd))+kpi('Marge',eur2(T.marge),'taux '+pct(T.marge,T.fact))+'</section>';
+  h+='<section class="card"><h2 style="margin:0 0 8px">Par projet</h2>'+(M.projets.length?'<div class="scroll"><table class="tbl"><thead><tr><th>Projet</th><th class="n">Facturé HT</th><th class="n">Jours</th><th class="n">Coût des jours</th><th class="n">Frais réels</th><th class="n">Per diem</th><th class="n">Marge</th><th class="n">Taux</th></tr></thead><tbody>'+
+    M.projets.map(x=>{const p=byId('projets',x.pid)||{};return '<tr><td><a href="#projet-'+x.pid+'">'+esc(libProjet(p))+'</a></td><td class="n">'+eur2(x.fact)+'</td><td class="n">'+nf(x.jours)+'</td><td class="n">'+eur2(x.cout)+'</td><td class="n">'+eur2(x.frais)+'</td><td class="n">'+(x.pd?eur2(x.pd):'—')+'</td><td class="n" style="'+col(x.marge)+'">'+eur2(x.marge)+'</td><td class="n">'+pct(x.marge,x.fact)+'</td></tr>'}).join('')+
+    '<tr style="background:var(--bg)"><td style="font-weight:800">Total</td><td class="n" style="font-weight:800">'+eur2(T.fact)+'</td><td class="n">'+nf(T.jours)+'</td><td class="n">'+eur2(T.cout)+'</td><td class="n">'+eur2(T.frais)+'</td><td class="n">'+eur2(T.pd)+'</td><td class="n" style="'+col(T.marge)+'">'+eur2(T.marge)+'</td><td class="n">'+pct(T.marge,T.fact)+'</td></tr></tbody></table></div>':'<div class="empty">Aucune activité ce mois-ci.</div>')+'</section>';
+  h+='<section class="card"><h2 style="margin:0 0 8px">Par collaborateur</h2>'+(M.res.length?'<div class="scroll"><table class="tbl"><thead><tr><th>Collaborateur</th><th class="n">Jours</th><th class="n">Coût / jour</th><th class="n">Coût du mois</th><th class="n">Per diem</th><th>Projets</th></tr></thead><tbody>'+
+    M.res.map(r=>{const x=byId('ressources',r.rid)||{};return '<tr><td>'+esc((x.code?x.code+' · ':'')+(x.nom||r.rid))+'</td><td class="n">'+nf(r.jours)+'</td><td class="n">'+(r.cj==null?'<span style="color:var(--bad)">à renseigner</span>':eur2(r.cj))+'</td><td class="n">'+eur2(r.cout)+'</td><td class="n">'+(r.pd?eur2(r.pd):'—')+'</td><td class="small">'+Object.entries(r.projets).map(([pid,j])=>esc(libProjet(byId('projets',pid)||{}))+' ('+nf(j)+' j)').join(' · ')+'</td></tr>'}).join('')+'</tbody></table></div>':'<div class="empty">Aucun jour saisi ce mois-ci.</div>')+'</section>';
+  const P=ui.cparams;const pin=(k,lib,st)=>'<label class="f">'+lib+'<input type="number" step="'+(st||'any')+'" data-cparam="'+k+'" value="'+esc(P[k])+'"></label>';
+  h+='<section class="card"><h2 style="margin:0 0 4px">Coûts journaliers</h2><p class="small muted" style="margin:0 0 10px">Salariés : (salaire mensuel TND × coefficient × nombre de salaires + avantages annuels TND) ÷ jours travaillés par an ÷ taux de change. Externes : coût journalier direct en euros (prioritaire). Chaque modification est enregistrée aussitôt.</p>'+
+    '<div class="filters">'+pin('coef','Coefficient charges')+pin('mois','Salaires par an')+pin('avantages_tnd','Avantages / an (TND)')+pin('jours','Jours travaillés / an')+pin('taux','Taux de change (TND pour 1 €)')+'</div>'+
+    '<div class="scroll"><table class="tbl"><thead><tr><th>Ressource</th><th class="n">Salaire mensuel (TND)</th><th class="n">Coût direct (€ / jour)</th><th class="n">Coût / jour</th></tr></thead><tbody>'+
+    list('ressources').slice().sort((a,b)=>(b.actif!==false)-(a.actif!==false)||String(a.nom).localeCompare(String(b.nom))).map(r=>{const c=ui.couts[r.id]||{};const cj=coutJour(r.id);
+      return '<tr'+(r.actif===false?' style="opacity:.6"':'')+'><td>'+esc((r.code?r.code+' · ':'')+r.nom)+(r.actif===false?' <span class="small muted">(inactif)</span>':'')+'</td><td class="n"><input type="number" step="1" style="width:110px;text-align:right" data-cout="'+r.id+'" data-f="salaire_tnd" value="'+esc(c.salaire_tnd??'')+'"></td><td class="n"><input type="number" step="0.01" style="width:100px;text-align:right" data-cout="'+r.id+'" data-f="cout_jour_eur" value="'+esc(c.cout_jour_eur??'')+'"></td><td class="n" style="font-weight:700">'+(cj==null?'—':eur2(cj))+'</td></tr>'}).join('')+'</tbody></table></div></section>';
+  return h}
+document.addEventListener('change',async e=>{const t=e.target;if(!t.matches||!(t.matches('[data-cout]')||t.matches('[data-cparam]')))return;e.stopImmediatePropagation();
+  const v=t.value===''?null:Number(String(t.value).replace(',','.'));if(v!==null&&!Number.isFinite(v)){toast('Valeur invalide');return}
+  try{if(t.dataset.cparam){if(v===null||v<=0){toast('Valeur obligatoire et positive');render();return}const o={[t.dataset.cparam]:v,maj_le:new Date().toISOString()};const {error}=await sb.from('mecalux_couts_params').update(o).eq('id',1);if(error)throw error;Object.assign(ui.cparams,o)}
+    else{const rid=t.dataset.cout,f=t.dataset.f;const cur=Object.assign({ressource_id:rid,salaire_tnd:null,cout_jour_eur:null},ui.couts[rid]||{});cur[f]=v;cur.maj_le=new Date().toISOString();cur.maj_par=moiEmail();
+      const {error}=await sb.from('mecalux_couts').upsert(cur);if(error)throw error;ui.couts[rid]=cur}
+    toast('Enregistré');render()}catch(err){toast('Enregistrement impossible : '+(err.message||err))}},true);
 /* ---------- analyse des frais non facturés ---------- */
 const AF_CATS_GRANDES=['Location de voiture','Train','Carburant','Hôtel'];
 const AF_REGLES=[['Amendes',/TRESO CONTROLE|DRFIP|ANTAI|AMENDE|\bFPS\b/],
