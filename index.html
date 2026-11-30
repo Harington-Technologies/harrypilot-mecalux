@@ -1524,7 +1524,7 @@ function afBarre(L){const t=afS(L.filter(e=>e.net>0))||1;return '<div style="dis
 const afPill=s=>'<span class="pill" style="background:'+AF_STC[s]+';color:#fff;white-space:nowrap">'+esc(AF_ST[s])+'</span>';
 function afFiltrer(D,sauf){const F=ui.af.f;return D.filter(e=>(sauf==='collab'||!F.collab||e.collab===F.collab)&&(sauf==='type'||!F.type||e.cat===F.type)&&(sauf==='statut'||!F.statut||e.statut===F.statut)&&(!F.source||e.src===F.source)&&e.date.slice(0,7)>=F.du&&e.date.slice(0,7)<=F.au&&(!F.q||(e.marchand+' '+(e.detail||'')+' '+afNom(e.collab)).toLowerCase().includes(F.q.toLowerCase())))}
 function vAnalyseFrais(){
-  let h=head('Analyse','Frais non facturés à Mecalux',ui.af&&ui.af.pret?'<button class="btn p" data-act="afPf">Générer la préfacture des frais</button><button class="btn o" data-act="afXlsx">Export Excel</button>':'');
+  let h=head('Analyse','Frais non facturés à Mecalux',ui.af&&ui.af.pret?'<button class="btn o" data-act="afPf">Générer la préfacture des frais</button>'+(peutPleo?'<button class="btn p" data-act="afPfEnv">Envoyer la préfacture…</button>':'')+'<button class="btn o" data-act="afXlsx">Export Excel</button>':'');
   if(!ui.af||!ui.af.charge){if(sb&&dbState==='ok')afCharger();return h+'<div class="empty">Chargement…</div>'}
   if(ui.af.err)return h+'<div class="empty">Analyse illisible : '+esc(ui.af.err)+'</div>';
   if(!ui.af.pret)return h+'<div class="empty">Déchiffrement des données…</div>';
@@ -1581,9 +1581,9 @@ function vAnalyseFrais(){
     '<li><b>Non trouvée</b> : aucune des trois. Les lignes forfaitaires (per diem, barème) ne couvrent pas les frais au réel ; elles sont données à titre d\'information dans la dernière colonne.</li>'+
     '<li>Pleo : les cautions et remboursements sont déduits (paire caution / remboursement neutralisée). Les catégories absentes de l\'export sont déduites du marchand : un plein fait en supermarché peut manquer.</li></ul></details>';
   return h}
-async function afPrefacturePdf(){if(!ui.af||!ui.af.pret)return;let JS;try{toast('Préparation de la préfacture…');JS=await chargerJsPDF()}catch(e){toast(e.message);return}
+async function afPrefacturePdf(enBlob){if(!ui.af||!ui.af.pret)return;let JS;try{if(!enBlob)toast('Préparation de la préfacture…');JS=await chargerJsPDF()}catch(e){if(enBlob)throw e;toast(e.message);return}
   const F=ui.af.f,D=afCalcul(),MS=afMissions(D).filter(m=>(!F.collab||m.collab===F.collab)).map(m=>Object.assign({},m,{L:m.L.filter(e=>(!F.type||e.cat===F.type)&&(!F.source||e.src===F.source)&&e.date.slice(0,7)>=F.du&&e.date.slice(0,7)<=F.au)})).filter(m=>m.L.length);
-  if(!MS.length){toast('Aucune dépense non trouvée avec ces filtres');return}
+  if(!MS.length){if(enBlob)throw new Error('aucune dépense non trouvée avec ces filtres');toast('Aucune dépense non trouvée avec ces filtres');return}
   MS.forEach(m=>{m.deb=m.L[0].date;m.fin=m.L[m.L.length-1].date;m.total=m.L.reduce((x,e)=>x+e.net,0)});
   const t=v=>String(v==null?'':v).replace(/[  ]/g,' ').replace(/→/g,'->');const E2=v=>t(eur2(v));const dc=d=>d.split('-').reverse().join('/');
   const doc=new JS({unit:'mm',format:'a4'});const W=210,M=14;const NAVY=[33,50,78],PLUM=[120,78,97],MUTED=[74,84,104],BG=[241,244,247];
@@ -1612,7 +1612,24 @@ async function afPrefacturePdf(){if(!ui.af||!ui.af.pret)return;let JS;try{toast(
   doc.autoTable({startY:23,head:[['Date','Type','Marchand','Paiement','Montant']],body:ab,styles:{fontSize:8,cellPadding:1.4,textColor:[27,28,28],lineColor:[228,233,240],lineWidth:{bottom:0.1}},headStyles:{fillColor:NAVY,textColor:255,fontStyle:'bold'},
     columnStyles:{0:{cellWidth:20},1:{cellWidth:32},2:{cellWidth:'auto'},3:{cellWidth:16},4:{cellWidth:24,halign:'right'}},margin:{left:M,right:M,bottom:16}});
   const n=doc.getNumberOfPages();for(let i=1;i<=n;i++){doc.setPage(i);const PH=doc.internal.pageSize.getHeight();doc.setFontSize(8);doc.setTextColor(...MUTED);doc.text(t('Préfacture des frais non refacturés · '+per+' · document de travail, non valable comme facture'),M,PH-8);doc.text(i+' / '+n,W-M,PH-8,{align:'right'})}
-  doc.save(('Prefacture_frais_'+(F.collab?F.collab+'_':'')+F.du+'_'+F.au).replace(/[^\w-]+/g,'_')+'.pdf');toast('Préfacture téléchargée · '+eur2(tot))}
+  const nom=('Prefacture_frais_'+(F.collab?F.collab+'_':'')+F.du+'_'+F.au).replace(/[^\w-]+/g,'_')+'.pdf';
+  if(enBlob)return {blob:doc.output('blob'),nom,tot,per,n:MS.length};
+  doc.save(nom);toast('Préfacture téléchargée · '+eur2(tot))}
+async function afEnvoyerPf(){if(!peutPleo){toast('Envoi réservé à l\'équipe Harington');return}
+  occupe('Chargement de l\'équipe…');let eq=[];try{const r=await sb.from('mecalux_equipe').select('email,nom,role').order('nom');if(r.error)throw r.error;eq=r.data||[]}catch(e){libre();handleErr(e);return}libre();
+  const ROLE={admin:'Administrateur',superuser:'Harington',harington:'Harington',mecalux:'Mecalux'};const moi=moiEmail();const F=ui.af.f;
+  document.getElementById('dlgBody').innerHTML='<h2>Envoyer la préfacture des frais</h2><p class="small muted" style="margin:0 0 10px">Préfacture des frais non refacturés'+(F.collab?' de '+esc(afNom(F.collab)):'')+', dépenses de '+esc(moisLabel(F.du))+' à '+esc(moisLabel(F.au))+', en PDF joint à un e-mail.</p>'+
+    '<div style="max-height:300px;overflow:auto;border:1px solid var(--line,#e4e9f0);border-radius:10px;padding:6px 10px">'+eq.slice().sort((x,y)=>((y.email||'').toLowerCase()===moi)-((x.email||'').toLowerCase()===moi)).map(x=>{const lui=(x.email||'').toLowerCase()===moi;return '<label style="display:flex;gap:10px;align-items:center;padding:6px 0;cursor:pointer"><input type="checkbox" name="afDest" value="'+esc(x.email)+'"'+(lui?' checked':'')+'><span><b>'+esc(x.nom||x.email)+'</b>'+(lui?' <span class="small muted">(moi)</span>':'')+' <span class="small muted">· '+esc(ROLE[x.role]||x.role||'')+'</span><br><span class="small muted">'+esc(x.email)+'</span></span></label>'}).join('')+'</div>'+
+    '<label class="f" style="margin-top:12px">Message (facultatif)<textarea id="afMsg" rows="5" maxlength="2000"></textarea></label><div class="small muted" style="margin-top:4px">Si vous écrivez un message, il remplace le texte automatique de l\'e-mail.</div>'+
+    '<div class="row"><span class="sp"></span><button class="btn o" data-dlg="close">Annuler</button><button class="btn p" id="afGo">Envoyer</button></div>';
+  dlg.showModal();
+  document.getElementById('afGo').onclick=async()=>{const a=[...document.querySelectorAll('input[name=afDest]:checked')].map(x=>x.value);if(!a.length){toast('Choisissez au moins un destinataire');return}
+    const message=document.getElementById('afMsg').value;dlg.close();occupe('Préparation de la préfacture…');
+    try{const x=await afPrefacturePdf(true);const chemin='prefactures/partage/'+Date.now()+'-'+Math.random().toString(36).slice(2,8)+'/'+x.nom;
+      occupeMsg('Envoi du fichier…');const {error}=await sb.storage.from(BUCKET_J).upload(chemin,x.blob,{contentType:'application/pdf'});if(error)throw error;
+      occupeMsg('Envoi de l\'e-mail…');const cfg=window.HTP_CONFIG;const r=await fetch(cfg.supabaseUrl+'/functions/v1/mecalux-acces',{method:'POST',headers:{'Content-Type':'application/json',apikey:cfg.supabaseAnonKey,Authorization:'Bearer '+session.access_token},body:JSON.stringify({action:'partager_prefactures',type:'frais',periode:x.per,a,fichiers:[{chemin,nom:x.nom}],mois:'',message})});
+      const j=await r.json().catch(()=>({}));if(!r.ok||!j.ok)throw new Error(j.erreur||'Envoi impossible');
+      toast('Préfacture des frais ('+eur2(x.tot)+') envoyée à '+a.length+' destinataire'+(a.length>1?'s':''))}catch(e){toast('Envoi impossible : '+(e.message||e))}finally{libre()}}}
 async function afExport(){if(!ui.af||!ui.af.pret)return;let EX;try{toast('Préparation du fichier Excel…');if(!window.ExcelJS)await chargerScript('https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js');EX=window.ExcelJS}catch(e){toast('Export indisponible');return}
   const D=afCalcul(),MS=afMissions(D),L=afFiltrer(D),F=ui.af.f;const wb=new EX.Workbook();wb.creator='Pilotage équipe Mecalux';
   const NAVY='FF21324E',PLUM='FF784E61',LIGNE='FFD7DDE5';const fin={style:'thin',color:{argb:LIGNE}};const cadre={top:fin,left:fin,bottom:fin,right:fin};
@@ -2252,6 +2269,7 @@ document.addEventListener('click',async e=>{
     case'afCollab':if(ui.af){ui.af.f.collab=ui.af.f.collab===b.dataset.v?'':b.dataset.v;render()}break;
     case'afRaz':if(ui.af){ui.af.f={collab:'',type:'',statut:'',source:'',du:'2026-01',au:'2026-09',q:''};render()}break;
     case'afPf':await afPrefacturePdf();break;
+    case'afPfEnv':await afEnvoyerPf();break;
     case'afXlsx':await afExport();break;
     case'pdValider':{const rid=ui.pdRes,m=ui.pdMois;const c=calculPerdiem(rid,m);
       const ok=await save('perdiem',rid+'_'+m,{ressourceId:rid,mois:m,joursMes:c.jours,taux:c.taux,depensesPerso:c.totPerso,montant:c.montant,detail:{parProjet:c.parProjet,perso:c.perso.map(f=>({id:f.id,date:f.date,marchand:libMarchand(f),montant:num(f.montant)}))},statut:'valide',valideLe:new Date().toISOString(),validePar:session&&session.user.email||''});
