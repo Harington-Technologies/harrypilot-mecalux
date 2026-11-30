@@ -1524,7 +1524,7 @@ function afBarre(L){const t=afS(L.filter(e=>e.net>0))||1;return '<div style="dis
 const afPill=s=>'<span class="pill" style="background:'+AF_STC[s]+';color:#fff;white-space:nowrap">'+esc(AF_ST[s])+'</span>';
 function afFiltrer(D,sauf){const F=ui.af.f;return D.filter(e=>(sauf==='collab'||!F.collab||e.collab===F.collab)&&(sauf==='type'||!F.type||e.cat===F.type)&&(sauf==='statut'||!F.statut||e.statut===F.statut)&&(!F.source||e.src===F.source)&&e.date.slice(0,7)>=F.du&&e.date.slice(0,7)<=F.au&&(!F.q||(e.marchand+' '+(e.detail||'')+' '+afNom(e.collab)).toLowerCase().includes(F.q.toLowerCase())))}
 function vAnalyseFrais(){
-  let h=head('Analyse','Frais non facturés à Mecalux',ui.af&&ui.af.pret?'<button class="btn o" data-act="afXlsx">Export Excel</button>':'');
+  let h=head('Analyse','Frais non facturés à Mecalux',ui.af&&ui.af.pret?'<button class="btn p" data-act="afPf">Générer la préfacture des frais</button><button class="btn o" data-act="afXlsx">Export Excel</button>':'');
   if(!ui.af||!ui.af.charge){if(sb&&dbState==='ok')afCharger();return h+'<div class="empty">Chargement…</div>'}
   if(ui.af.err)return h+'<div class="empty">Analyse illisible : '+esc(ui.af.err)+'</div>';
   if(!ui.af.pret)return h+'<div class="empty">Déchiffrement des données…</div>';
@@ -1581,6 +1581,38 @@ function vAnalyseFrais(){
     '<li><b>Non trouvée</b> : aucune des trois. Les lignes forfaitaires (per diem, barème) ne couvrent pas les frais au réel ; elles sont données à titre d\'information dans la dernière colonne.</li>'+
     '<li>Pleo : les cautions et remboursements sont déduits (paire caution / remboursement neutralisée). Les catégories absentes de l\'export sont déduites du marchand : un plein fait en supermarché peut manquer.</li></ul></details>';
   return h}
+async function afPrefacturePdf(){if(!ui.af||!ui.af.pret)return;let JS;try{toast('Préparation de la préfacture…');JS=await chargerJsPDF()}catch(e){toast(e.message);return}
+  const F=ui.af.f,D=afCalcul(),MS=afMissions(D).filter(m=>(!F.collab||m.collab===F.collab)).map(m=>Object.assign({},m,{L:m.L.filter(e=>(!F.type||e.cat===F.type)&&(!F.source||e.src===F.source)&&e.date.slice(0,7)>=F.du&&e.date.slice(0,7)<=F.au)})).filter(m=>m.L.length);
+  if(!MS.length){toast('Aucune dépense non trouvée avec ces filtres');return}
+  MS.forEach(m=>{m.deb=m.L[0].date;m.fin=m.L[m.L.length-1].date;m.total=m.L.reduce((x,e)=>x+e.net,0)});
+  const t=v=>String(v==null?'':v).replace(/[  ]/g,' ').replace(/→/g,'->');const E2=v=>t(eur2(v));const dc=d=>d.split('-').reverse().join('/');
+  const doc=new JS({unit:'mm',format:'a4'});const W=210,M=14;const NAVY=[33,50,78],PLUM=[120,78,97],MUTED=[74,84,104],BG=[241,244,247];
+  const tot=MS.reduce((x,m)=>x+m.total,0),per=(F.du===F.au?'en '+moisLabel(F.du):'de '+moisLabel(F.du)+' à '+moisLabel(F.au)).replace(/(de|à) (a|o)/g,(x,p,v)=>(p==='de'?'d\'':'à ')+v);
+  doc.setFillColor(...NAVY);doc.rect(0,0,W,28,'F');doc.setTextColor(255,255,255);doc.setFont('helvetica','bold');doc.setFontSize(16);doc.text(t('Préfacture des frais · pour validation'),M,13);
+  doc.setFont('helvetica','normal');doc.setFontSize(9.5);doc.text(t('Pilotage équipe Mecalux · éditée le '+new Date().toLocaleDateString('fr-FR')),M,21);
+  doc.setFont('helvetica','bold');doc.setFontSize(11);doc.text(t('Régularisation'),W-M,13,{align:'right'});
+  doc.setTextColor(...NAVY);doc.setFontSize(14);doc.text(t('MECALUX FRANCE · frais de déplacement non refacturés'),M,39);
+  doc.setFont('helvetica','normal');doc.setFontSize(9.5);doc.setTextColor(...MUTED);doc.text(t('Dépenses engagées '+per+(F.collab?' · '+afNom(F.collab):'')+(F.type?' · '+F.type:'')+' · frais refacturés au réel, sur justificatifs'),M,45);
+  const body=[],collabs=[...new Set(MS.map(m=>m.collab))].sort((a,b)=>afNom(a).localeCompare(afNom(b)));
+  collabs.forEach(c=>{const Mc=MS.filter(m=>m.collab===c),st=Mc.reduce((x,m)=>x+m.total,0);
+    body.push([{content:t(c+' · '+afNom(c)),colSpan:3,styles:{fillColor:NAVY,textColor:255,fontStyle:'bold',fontSize:10}}]);
+    Mc.forEach(m=>{const ty={};m.L.forEach(e=>ty[e.cat]=(ty[e.cat]||0)+e.net);
+      body.push([{content:t('Frais de déplacement '+(m.deb===m.fin?'du '+dc(m.deb):'du '+dc(m.deb)+' au '+dc(m.fin))+(m.projet?' · '+afProjNom(m.projet):'')),styles:{fontStyle:'bold'}},{content:t(Object.keys(ty).map(k=>k+' '+eur2(ty[k])).join(' · ')),styles:{textColor:MUTED,fontSize:8}},{content:E2(m.total),styles:{halign:'right',fontStyle:'bold'}}])});
+    body.push([{content:t('Sous-total '+afNom(c)),colSpan:2,styles:{halign:'right',textColor:MUTED,fontSize:8.5}},{content:E2(st),styles:{halign:'right',fontStyle:'bold',fillColor:BG}}])});
+  const parT={};MS.forEach(m=>m.L.forEach(e=>parT[e.cat]=(parT[e.cat]||0)+e.net));
+  const foot=AF_TYPES.filter(x=>parT[x]).map(x=>[{content:t('Total '+x.toLowerCase()),colSpan:2,styles:{fontStyle:'normal',textColor:MUTED}},{content:E2(parT[x]),styles:{halign:'right',fontStyle:'normal',textColor:[27,28,28]}}]);
+  foot.push([{content:'Total HT',colSpan:2,styles:{fillColor:PLUM,textColor:255,fontStyle:'bold',fontSize:11}},{content:E2(tot),styles:{halign:'right',fillColor:PLUM,textColor:255,fontStyle:'bold',fontSize:11}}]);
+  doc.autoTable({startY:51,head:[['Désignation','Détail','Montant HT']],body,foot,showFoot:'lastPage',
+    styles:{fontSize:9,cellPadding:1.8,textColor:[27,28,28],lineColor:[228,233,240],lineWidth:{bottom:0.1}},headStyles:{fillColor:[255,255,255],textColor:MUTED,fontStyle:'bold',fontSize:8,lineWidth:{bottom:0.4},lineColor:NAVY},
+    footStyles:{fillColor:[255,255,255]},columnStyles:{0:{cellWidth:88},1:{cellWidth:'auto'},2:{cellWidth:30,halign:'right'}},didParseCell:d=>{if(d.section==='head'&&d.column.index===2)d.cell.styles.halign='right'},margin:{left:M,right:M,bottom:16}});
+  // annexe : détail des justificatifs
+  doc.addPage();doc.setTextColor(...NAVY);doc.setFont('helvetica','bold');doc.setFontSize(13);doc.text(t('Annexe · détail des dépenses'),M,18);
+  const ab=[];collabs.forEach(c=>{ab.push([{content:t(c+' · '+afNom(c)),colSpan:5,styles:{fillColor:BG,fontStyle:'bold',textColor:NAVY}}]);
+    MS.filter(m=>m.collab===c).forEach(m=>m.L.forEach(e=>ab.push([t(dc(e.date)),t(e.cat),t(e.marchand+(e.detail?' · '+e.detail:'')),t(e.src==='Amex'?'Amex':'Pleo'),{content:E2(e.net),styles:{halign:'right'}}])))});
+  doc.autoTable({startY:23,head:[['Date','Type','Marchand','Paiement','Montant']],body:ab,styles:{fontSize:8,cellPadding:1.4,textColor:[27,28,28],lineColor:[228,233,240],lineWidth:{bottom:0.1}},headStyles:{fillColor:NAVY,textColor:255,fontStyle:'bold'},
+    columnStyles:{0:{cellWidth:20},1:{cellWidth:32},2:{cellWidth:'auto'},3:{cellWidth:16},4:{cellWidth:24,halign:'right'}},margin:{left:M,right:M,bottom:16}});
+  const n=doc.getNumberOfPages();for(let i=1;i<=n;i++){doc.setPage(i);const PH=doc.internal.pageSize.getHeight();doc.setFontSize(8);doc.setTextColor(...MUTED);doc.text(t('Préfacture des frais non refacturés · '+per+' · document de travail, non valable comme facture'),M,PH-8);doc.text(i+' / '+n,W-M,PH-8,{align:'right'})}
+  doc.save(('Prefacture_frais_'+(F.collab?F.collab+'_':'')+F.du+'_'+F.au).replace(/[^\w-]+/g,'_')+'.pdf');toast('Préfacture téléchargée · '+eur2(tot))}
 async function afExport(){if(!ui.af||!ui.af.pret)return;let EX;try{toast('Préparation du fichier Excel…');if(!window.ExcelJS)await chargerScript('https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js');EX=window.ExcelJS}catch(e){toast('Export indisponible');return}
   const D=afCalcul(),MS=afMissions(D),L=afFiltrer(D),F=ui.af.f;const wb=new EX.Workbook();wb.creator='Pilotage équipe Mecalux';
   const NAVY='FF21324E',PLUM='FF784E61',LIGNE='FFD7DDE5';const fin={style:'thin',color:{argb:LIGNE}};const cadre={top:fin,left:fin,bottom:fin,right:fin};
@@ -2219,6 +2251,7 @@ document.addEventListener('click',async e=>{
     case'afFiltre':if(ui.af){const t=b.dataset.t,st=b.dataset.s;if(ui.af.f.type===t&&ui.af.f.statut===st){ui.af.f.type='';ui.af.f.statut=''}else{ui.af.f.type=t;ui.af.f.statut=st}render()}break;
     case'afCollab':if(ui.af){ui.af.f.collab=ui.af.f.collab===b.dataset.v?'':b.dataset.v;render()}break;
     case'afRaz':if(ui.af){ui.af.f={collab:'',type:'',statut:'',source:'',du:'2026-01',au:'2026-09',q:''};render()}break;
+    case'afPf':await afPrefacturePdf();break;
     case'afXlsx':await afExport();break;
     case'pdValider':{const rid=ui.pdRes,m=ui.pdMois;const c=calculPerdiem(rid,m);
       const ok=await save('perdiem',rid+'_'+m,{ressourceId:rid,mois:m,joursMes:c.jours,taux:c.taux,depensesPerso:c.totPerso,montant:c.montant,detail:{parProjet:c.parProjet,perso:c.perso.map(f=>({id:f.id,date:f.date,marchand:libMarchand(f),montant:num(f.montant)}))},statut:'valide',valideLe:new Date().toISOString(),validePar:session&&session.user.email||''});
