@@ -1189,13 +1189,38 @@ async function pfEnvoyerTout(){const cles=pfCles();if(!cles.length){toast('Aucun
       const j=await r.json().catch(()=>({}));if(!r.ok||!j.ok)throw new Error(j.erreur||'Envoi impossible');
       const {data:rs}=await sb.from(TBL('prefactures')).select('*').eq('mois',ui.pfMois);(rs||[]).forEach(r=>S.prefactures[r.id]=fromRow(r));render();
       toast(pfResume(L)+' envoyées à '+a.length+' destinataire'+(a.length>1?'s':'')+(j.envoyees?' · '+j.envoyees+' préfacture'+(j.envoyees>1?'s':'')+' figée'+(j.envoyees>1?'s':''):''))}catch(e){toast('Envoi impossible : '+(e.message||e))}finally{libre()}}}
+const pfCpListe=p=>[...new Set([...(Array.isArray(p.cpEmails)?p.cpEmails:[]),p.cpMecaluxEmail].map(e=>String(e||'').trim().toLowerCase()).filter(e=>/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)))];
+const pfLireEmails=t=>[...new Set(String(t||'').split(/[\s,;]+/).map(e=>e.trim().toLowerCase()).filter(Boolean))];
+async function pfCpEnregistrer(key,L){const bad=L.filter(e=>!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e));if(bad.length)throw new Error('Adresse invalide : '+bad.join(', '));
+  const pf=byId('prefactures',key);const {data,error}=await sb.rpc('mecalux_pf_cp_emails',{p_id:key,p_emails:L});if(error)throw error;const v=Array.isArray(data)?data:L;const p=byId('projets',pf.projetId);if(p)p.cpEmails=v;return v}
+async function pfCpEnvoyer(key,a,message){const cfg=window.HTP_CONFIG;const r=await fetch(cfg.supabaseUrl+'/functions/v1/mecalux-acces',{method:'POST',headers:{'Content-Type':'application/json',apikey:cfg.supabaseAnonKey,Authorization:'Bearer '+session.access_token},body:JSON.stringify({action:'envoyer_cp',pf:key,a,message:message||''})});
+  const j=await r.json().catch(()=>({}));if(!r.ok||!j.ok)throw new Error(j.erreur||'Envoi impossible');
+  const {data:row}=await sb.from(TBL('prefactures')).select('*').eq('id',key).maybeSingle();if(row)S.prefactures[key]=fromRow(row);return j}
 function pfBdcDlg(key){const pf=byId('prefactures',key);if(!pf||pf.statut!=='Envoyée à Mecalux')return;const p=byId('projets',pf.projetId)||{};
-  document.getElementById('dlgBody').innerHTML='<h2>Bon de commande</h2><p class="small muted" style="margin:0 0 10px">'+esc((p.client||'')+' · '+(p.nom||''))+' · <span style="text-transform:capitalize">'+esc(moisLabel(pf.mois))+'</span></p><label class="f">N° de bon de commande<input id="pfBdc" placeholder="Obligatoire"></label><label class="f">Bon de commande (PDF, facultatif)<input type="file" id="pfFic" accept=".pdf,image/*"></label><div class="row"><span class="sp"></span><button class="btn o" data-dlg="close">Annuler</button><button class="btn p" id="pfBdcGo">Enregistrer</button></div>';
+  document.getElementById('dlgBody').innerHTML='<h2>Bon de commande</h2><p class="small muted" style="margin:0 0 10px">'+esc((p.client||'')+' · '+(p.nom||''))+' · <span style="text-transform:capitalize">'+esc(moisLabel(pf.mois))+'</span></p><label class="f">N° de bon de commande<input id="pfBdc" placeholder="Obligatoire"></label><label class="f">Bon de commande (PDF)<input type="file" id="pfFic" accept=".pdf,image/*"></label>'+
+    '<label class="f">E-mails des chefs de projet Mecalux<textarea id="pfCpEm" rows="2" placeholder="prenom.nom@mecalux.com, …">'+esc(pfCpListe(p).join(', '))+'</textarea></label><div class="small muted" style="margin-top:-4px">Séparez les adresses par une virgule. Elles sont gardées pour les prochains mois de ce projet.</div>'+
+    '<div class="row"><span class="sp"></span><button class="btn o" data-dlg="close">Annuler</button><button class="btn o" id="pfBdcGo">Enregistrer</button><button class="btn p" id="pfBdcCp">Enregistrer et envoyer aux chefs de projet</button></div>';
   dlg.showModal();setTimeout(()=>{const i=document.getElementById('pfBdc');if(i)i.focus()},50);
-  document.getElementById('pfBdcGo').onclick=async()=>{if(!(document.getElementById('pfBdc').value||'').trim()){toast('Saisissez le numéro du bon de commande.');return}await pfEtape(key,'mecalux_valider');const x=byId('prefactures',key);if(x&&x.statut!=='Envoyée à Mecalux')dlg.close()}}
+  const go=async envoi=>{if(!(document.getElementById('pfBdc').value||'').trim()){toast('Saisissez le numéro du bon de commande.');return}
+    const L=pfLireEmails(document.getElementById('pfCpEm').value);if(envoi&&!L.length){toast('Indiquez au moins un e-mail de chef de projet.');return}
+    try{occupe('Enregistrement des e-mails…');await pfCpEnregistrer(key,L);libre()}catch(e){libre();toast(String(e.message||e).replace(/^.*?: /,''));return}
+    await pfEtape(key,'mecalux_valider');const x=byId('prefactures',key);if(!x||x.statut==='Envoyée à Mecalux')return;dlg.close();
+    if(envoi){occupe('Envoi aux chefs de projet…');try{await pfCpEnvoyer(key,L);libre();render();toast('Préfacture et BDC envoyés à '+L.join(', '))}catch(e){libre();toast('BDC enregistré, mais envoi impossible : '+(e.message||e))}}};
+  document.getElementById('pfBdcGo').onclick=()=>go(false);document.getElementById('pfBdcCp').onclick=()=>go(true)}
+function pfCpDlg(key){const pf=byId('prefactures',key);if(!pf||!['BDC reçu','Facturée'].includes(pf.statut))return;const p=byId('projets',pf.projetId)||{};const L=pfCpListe(p);
+  document.getElementById('dlgBody').innerHTML='<h2>Envoyer aux chefs de projet</h2><p class="small muted" style="margin:0 0 10px">'+esc((p.client||'')+' · '+(p.nom||''))+' · <span style="text-transform:capitalize">'+esc(moisLabel(pf.mois))+'</span> · BDC '+esc(pf.bdc||'')+'. La préfacture envoyée et le bon de commande sont joints ; vous êtes en copie.</p>'+
+    '<div id="pfCpL" style="border:1px solid var(--line,#e4e9f0);border-radius:10px;padding:6px 10px">'+(L.length?L.map(e=>'<label style="display:flex;gap:10px;align-items:center;padding:5px 0;cursor:pointer"><input type="checkbox" name="pfCpDest" value="'+esc(e)+'" checked><span>'+esc(nomDeEmail(e,p))+(nomDeEmail(e,p)!==e?' <span class="small muted">· '+esc(e)+'</span>':'')+'</span></label>').join(''):'<p class="small muted" style="margin:4px 0">Aucun chef de projet enregistré pour ce projet.</p>')+'</div>'+
+    '<label class="f" style="margin-top:10px">Ajouter des e-mails<input id="pfCpAj" placeholder="prenom.nom@mecalux.com, …"></label>'+
+    '<label class="f">Message (facultatif)<textarea id="pfCpMsg" rows="4" maxlength="2000"></textarea></label><div class="small muted" style="margin-top:4px">Si vous écrivez un message, il remplace le texte automatique de l\'e-mail.</div>'+
+    '<div class="row"><span class="sp"></span><button class="btn o" data-dlg="close">Annuler</button><button class="btn p" id="pfCpGo">Envoyer</button></div>';
+  dlg.showModal();
+  document.getElementById('pfCpGo').onclick=async()=>{const aj=pfLireEmails(document.getElementById('pfCpAj').value);const a=[...new Set([...document.querySelectorAll('input[name=pfCpDest]:checked')].map(x=>x.value).concat(aj))];
+    if(!a.length){toast('Choisissez au moins un chef de projet');return}const msg=document.getElementById('pfCpMsg').value;
+    occupe('Envoi aux chefs de projet…');try{if(aj.length)await pfCpEnregistrer(key,[...new Set(L.concat(aj))]);await pfCpEnvoyer(key,a,msg);libre();dlg.close();render();toast('Préfacture et BDC envoyés à '+a.join(', '))}catch(e){libre();toast('Envoi impossible : '+String(e.message||e).replace(/^.*?: /,''))}}}
 function pfBoutons(key,pf,sm){const st=pf&&pf.statut||'Brouillon';const c=sm?' sm':'';
   if(st==='Brouillon')return '<button class="btn p'+c+'" data-act="pfValider" data-k="'+key+'">Valider</button>';
   if(st==='Validée')return '<button class="btn o'+c+'" data-act="pfEtape" data-v="brouillon" data-k="'+key+'">Revenir en brouillon</button>';
+  if((st==='BDC reçu'||st==='Facturée')&&!apercu)return '<button class="btn o'+c+'" data-act="pfCpDlg" data-k="'+key+'">Envoyer au CP…</button>';
   return ''}
 async function pfFiger(key,notes){const i=key.lastIndexOf('_');const pid=key.slice(0,i),m=key.slice(i+1);const pf=pfOf(pid,m)||{};
   if(pf.statut&&pf.statut!=='Brouillon'){toast('Préfacture validée ou envoyée : ses lignes sont figées.');return false}
@@ -1209,7 +1234,7 @@ function changed(pf,L){const a=pf.lignes.reduce((x,l)=>x+num(l.montant),0),b=L.r
 const moiEmail=()=>apercu?apercu.email:((session&&session.user&&session.user.email)||'').toLowerCase();
 const estCirc=role=>estAdmin||(!!(S.circuit||{})[role]&&(S.circuit[role].email||'').toLowerCase()===moiEmail());
 const nomCirc=(role,def)=>((S.circuit||{})[role]||{}).nom||def;
-const ACT_PF={valider:'a validé la préfacture →',brouillon:'a remis la préfacture en brouillon →',envoyer:'a envoyé la préfacture →',soumettre:'a soumis la préfacture au Responsable ADV →',adv_valider:'a vérifié et envoyé la préfacture à Mecalux →',adv_renvoyer:'a renvoyé la préfacture pour correction →',mecalux_valider:'a enregistré le bon de commande →',mecalux_refuser:'a refusé la préfacture →',facturer:'a joint la facture →',rouvrir:'a remis la préfacture en brouillon →'};
+const ACT_PF={valider:'a validé la préfacture →',brouillon:'a remis la préfacture en brouillon →',envoyer:'a envoyé la préfacture →',soumettre:'a soumis la préfacture au Responsable ADV →',adv_valider:'a vérifié et envoyé la préfacture à Mecalux →',adv_renvoyer:'a renvoyé la préfacture pour correction →',mecalux_valider:'a enregistré le bon de commande →',envoyer_cp:'a envoyé la préfacture et le BDC aux chefs de projet →',mecalux_refuser:'a refusé la préfacture →',facturer:'a joint la facture →',rouvrir:'a remis la préfacture en brouillon →'};
 // nom d'une personne à partir de son e-mail (circuit, ressources, chefs de projet, équipe)
 function nomDeEmail(e,p){const m=String(e||'').toLowerCase();if(!m)return '';const C=S.circuit||{};for(const k in C)if((C[k].email||'').toLowerCase()===m&&C[k].nom)return C[k].nom;
   const r=list('ressources').find(x=>(x.email||'').toLowerCase()===m);if(r)return r.nom;
@@ -1233,11 +1258,12 @@ function pfCircuit(key,p,pf,st){const F=(pf&&pf.fichiers)||{};const cpH=p.cpHari
     h+='<p class="small" style="margin:0"><b>Validée</b>'+(v?' par '+esc(nomDeEmail(v.par,p))+' · '+quand(v):'')+'. Elle partira avec l\'envoi du mois (bouton « Envoyer à… » de la page Préfactures), quand toutes les préfactures du mois seront validées.</p><div class="row"><button class="btn o" data-act="pfEtape" data-v="brouillon" data-k="'+key+'">Revenir en brouillon</button></div>';
   }else if(st==='Envoyée à Mecalux'){const e=dern('envoyer');
     h+='<p class="small" style="margin:0"><b>Envoyée</b>'+(e?' par '+esc(nomDeEmail(e.par,p))+' · '+quand(e)+(e.commentaire?' · '+esc(e.commentaire.replace(/^Envoyée à /,'à ')):''):'')+'. La préfacture est figée.</p>';
-    h+='<label class="f">N° de bon de commande<input id="pfBdc" placeholder="Obligatoire"></label><label class="f">Bon de commande (PDF, facultatif)<input type="file" id="pfFic" accept=".pdf,image/*"></label><button class="btn p" data-act="pfEtape" data-v="mecalux_valider" data-k="'+key+'">Enregistrer le bon de commande</button>';
+    h+='<div class="row"><button class="btn p" data-act="pfBdcDlg" data-k="'+key+'">Saisir le bon de commande</button></div>';
   }else if(st==='BDC reçu'){
+    h+='<div class="row"><button class="btn o" data-act="pfCpDlg" data-k="'+key+'">Envoyer la préfacture et le BDC aux chefs de projet…</button></div>';
     if(harington)h+='<label class="f">N° de facture<input id="pfNum" placeholder="Numéro VSA"></label><label class="f">Facture (PDF issu de VSA)<input type="file" id="pfFic" accept=".pdf"></label><button class="btn p" data-act="pfEtape" data-v="facturer" data-k="'+key+'">Joindre la facture</button>';
     else h+='<p class="small muted" style="margin:0">Bon de commande reçu : en attente de la facture Harington.</p>';
-  }else if(st==='Facturée'){h+='<p class="small" style="margin:0;color:var(--ok);font-weight:700">Facturée.</p>'}
+  }else if(st==='Facturée'){h+='<p class="small" style="margin:0;color:var(--ok);font-weight:700">Facturée.</p><div class="row"><button class="btn o" data-act="pfCpDlg" data-k="'+key+'">Envoyer la préfacture et le BDC aux chefs de projet…</button></div>'}
   if(estAdmin&&pf&&st!=='Brouillon')h+='<details><summary class="small" style="cursor:pointer">Remettre en brouillon (administrateur)</summary>'+ta('pfComR','Obligatoire : motif')+'<button class="btn o sm" data-act="pfEtape" data-v="rouvrir" data-k="'+key+'">Remettre en brouillon</button></details>';
   const H=((pf&&pf.historique)||[]).slice().reverse();
   if(H.length)h+='<details'+(st!=='Brouillon'?' open':'')+'><summary class="small" style="cursor:pointer;font-weight:700;color:var(--navy)">Historique</summary><ol class="small" style="margin:6px 0 0;padding-left:18px;display:grid;gap:4px">'+H.map(x=>'<li><b>'+esc(x.par?nomDeEmail(x.par,p):'Auteur non enregistré')+'</b> '+esc(ACT_PF[x.action]||'a passé la préfacture au statut')+' <b>'+esc(x.statut)+'</b><div class="muted">'+(x.le?new Date(x.le).toLocaleString('fr-FR',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}):'')+(x.par&&nomDeEmail(x.par,p)!==x.par?' · '+esc(x.par):'')+'</div>'+(x.commentaire?'<div class="muted">« '+esc(x.commentaire)+' »</div>':'')+'</li>').join('')+'</ol></details>';
@@ -2357,6 +2383,7 @@ document.addEventListener('click',async e=>{
     case'pfSave':case'pfRefresh':{occupe('Enregistrement…');const ok=await pfFiger(b.dataset.k,act==='pfSave'&&document.getElementById('pfNotes')?document.getElementById('pfNotes').value:null);libre();if(ok)toast('Préfacture enregistrée');break}
     case'pfValider':await pfValider(b.dataset.k);break;
     case'pfBdcDlg':pfBdcDlg(b.dataset.k);break;
+    case'pfCpDlg':pfCpDlg(b.dataset.k);break;
     case'circuitSave':{const rows=[];for(const [k] of ROLES_CIRCUIT){const nom=(document.querySelector('[data-circ-nom="'+k+'"]')||{}).value||'';const em=((document.querySelector('[data-circ-email="'+k+'"]')||{}).value||'').trim().toLowerCase();if(em&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)){toast('E-mail invalide : '+em);return}rows.push({role:k,nom:nom.trim()||null,email:em||null,maj_le:new Date().toISOString()})}
       occupe('Enregistrement…');const {error}=await sb.from('mecalux_circuit').upsert(rows);libre();if(error){handleErr(error);break}rows.forEach(r=>S.circuit[r.role]={nom:r.nom||'',email:r.email||''});toast('Circuit des préfactures enregistré');break}
     case'pfEtape':await pfEtape(b.dataset.k,b.dataset.v);break;
