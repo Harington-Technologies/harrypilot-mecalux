@@ -218,7 +218,7 @@ function uid(p){return p+Date.now().toString(36)+Math.random().toString(36).slic
 function today(){return new Date().toISOString().slice(0,10)}
 function curMonth(){return today().slice(0,7)}
 function addMonths(m,k){let [y,mo]=m.split('-').map(Number);mo+=k;while(mo>12){mo-=12;y++}while(mo<1){mo+=12;y--}return y+'-'+String(mo).padStart(2,'0')}
-function moisLabel(m){if(!m)return'';const [y,mo]=m.split('-');return MOIS_LONG[+mo-1]+' '+y}
+function moisLabel(m){if(!m)return'';if(m==='passif')return 'passif · 30/09/2026';const [y,mo]=m.split('-');return MOIS_LONG[+mo-1]+' '+y}
 function moisCourt(m){const [y,mo]=m.split('-');return MOIS_FR[+mo-1]+' '+y.slice(2)}
 function dateFr(d){if(!d)return'—';const [y,m,j]=d.split('-');return +j+' '+MOIS_FR[+m-1]+' '+y}
 function list(c){const L=Object.values(S[c]);return apercu?L.filter(x=>apercuVoit(c,x)):L}
@@ -299,11 +299,21 @@ function prestationLignes(pid,rid,mois){const out=[];const R=S.regles;const kS=n
     return out}
   list('temps').filter(t=>t.projetId===pid&&t.ressourceId===rid&&t.mois===mois&&num(t.jours)>0).sort((a,b)=>a.phase>b.phase?1:-1).forEach(t=>{const tj=tjmFor(pid,rid,t.phase);out.push({type:'prestation',libelle:lib(t.phase),qte:num(t.jours),unite:'j',pu:tj,montant:num(t.jours)*tj})});
   return out}
+/* préfacture « passif » : lignes des préfactures de Zakia sans BDC + frais oubliés, rattachées au projet */
+function passifLines(pid){if(!ui.af||!ui.af.pret){if(peutPleo&&sb&&dbState==='ok'&&!(ui.af&&ui.af.charge))afCharger();return []}
+  const col=c=>{const r=list('ressources').find(x=>x.code===c);return r?{id:r.id,nom:r.nom,code:r.code}:{id:c,nom:afNom(c).replace(' (hors ressources)',''),code:''}};const out=[];const dc=d=>d.split('-').reverse().join('/');
+  (ui.af.passif?psLignes():[]).filter(l=>l.projet===pid).forEach(l=>{const lib=l.desc.replace(/^Assistance technique_\s*/,'').replace(/^[^,]*,\s*/,'');
+    out.push(l.nat==='presta'?{type:'prestation',collab:col(l.collab),libelle:'Jours d\'intervention'+(lib?' · '+lib:'')+' · réf. '+l.num,qte:l.qte,unite:'j',pu:l.pu,montant:l.montant}
+      :{type:'frais',collab:col(l.collab),libelle:(lib||'Frais')+' · réf. '+l.num,qte:l.qte,unite:'',pu:l.pu,montant:l.montant})});
+  afMissions(afCalcul()).filter(m=>m.projet===pid).forEach(m=>{const ty={};m.L.forEach(e=>ty[e.cat]=(ty[e.cat]||0)+e.net);
+    out.push({type:'frais',collab:col(m.collab),libelle:'Frais de déplacement non refacturés '+(m.deb===m.fin?'du '+dc(m.deb):'du '+dc(m.deb)+' au '+dc(m.fin))+' ('+Object.keys(ty).map(k=>k.toLowerCase()+' '+eur2(ty[k])).join(', ')+')',qte:1,unite:'',pu:m.total,montant:m.total})});
+  return out.sort((a,b)=>a.collab.nom.localeCompare(b.collab.nom))}
 /* nom lisible du marchand : Pleo met parfois un identifiant technique à la place */
 const estIdTech=v=>/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(String(v||''));
 function libMarchand(f){return (f.marchand&&!estIdTech(f.marchand))?f.marchand:(f.note||f.categoriePleo||'')}
 const RUBRIQUES=[['prestation','Jours d\'intervention'],['bareme','Frais au barème'],['frais','Frais réels']];
 function pfLines(pid,mois){
+  if(mois==='passif')return passifLines(pid);
   const lines=[];const m=1+num(S.regles.margeFrais)/100;const marge=m!==1?' (+'+nf(S.regles.margeFrais)+' %)':'';
   const tmp=list('temps').filter(t=>t.projetId===pid&&t.mois===mois&&num(t.jours)>0);
   const fr=list('frais').filter(f=>f.projetId===pid&&f.mois===mois&&f.refacturable!==false&&fraisCompte(f));
@@ -1138,7 +1148,8 @@ function vSaisie(){
 function vPrefactures(){
   const m=ui.pfMois;
   let h=head('Préparation de la facturation','Préfactures');
-  h+='<div class="filters"><label class="f">Mois<input type="month" data-ui="pfMois" value="'+m+'"></label><div class="note i small" style="flex:1 1 320px">Une préfacture par projet et par mois. Chaque préfacture est validée par Harington ou par Mecalux (ou remise en brouillon). Quand toutes sont validées, un seul envoi du mois avec « Envoyer à… » : elles sont alors figées. Ensuite : bon de commande puis facture. Aucun e-mail automatique.</div></div>';
+  if(m==='passif'&&peutPleo&&!(ui.af&&ui.af.pret)){if(!(ui.af&&ui.af.charge)&&sb&&dbState==='ok')afCharger();if(!(ui.af&&ui.af.err))return h+'<div class="empty">Chargement du passif…</div>'}
+  h+='<div class="filters"><label class="f">Mois<input type="month" data-ui="pfMois" value="'+(m==='passif'?'':m)+'"></label><div class="row" style="align-self:end"><button class="btn '+(m==='passif'?'p':'o')+'" data-act="pfPassif" title="Préfactures de Zakia sans bon de commande et frais oubliés, jusqu\'au 30/09/2026, regroupés par projet">Passif</button></div>'+(m==='passif'?'<div class="note i small" style="flex:1 1 320px">Passif au 30/09/2026 : lignes des préfactures de Zakia sans bon de commande et frais non refacturés de l\'Analyse des frais, regroupés par projet. Les projets se choisissent dans les pages Passif et Analyse des frais ; une préfacture validée fige ses lignes.</div>':'')+'<div class="note i small" style="flex:1 1 320px'+(m==='passif'?';display:none':'')+'">Une préfacture par projet et par mois. Chaque préfacture est validée par Harington ou par Mecalux (ou remise en brouillon). Quand toutes sont validées, un seul envoi du mois avec « Envoyer à… » : elles sont alors figées. Ensuite : bon de commande puis facture. Aucun e-mail automatique.</div></div>';
   const rows=list('projets').map(p=>{const L=pfLines(p.id,m);const pf=pfOf(p.id,m);const tot=pf&&pf.lignes?pf.lignes.reduce((x,l)=>x+num(l.montant),0):L.reduce((x,l)=>x+l.montant,0);return{p,L,pf,tot}}).filter(x=>x.L.length||x.pf);
   const total=rows.reduce((x,r)=>x+r.tot,0);
   h+='<section class="kpis">'+kpi('Préfactures du mois',rows.length,'projets avec de l\'activité')+kpi('Montant HT',eur(total),'prestations + frais refacturés')+kpi('À valider',rows.filter(r=>!r.pf||r.pf.statut==='Brouillon').length,'brouillons')+kpi('Validées',rows.filter(r=>r.pf&&r.pf.statut==='Validée').length,'prêtes à envoyer')+kpi('Envoyées',rows.filter(r=>r.pf&&['Envoyée à Mecalux','BDC reçu','Facturée'].includes(r.pf.statut)).length,'figées · BDC / facture')+'</section>';
@@ -1150,7 +1161,7 @@ function vPrefactures(){
 // ---------- préfactures du mois : tout télécharger / envoyer à des membres de l'équipe ----------
 function pfCles(){const m=ui.pfMois;return list('projets').filter(p=>pfLines(p.id,m).length||pfOf(p.id,m)).map(p=>pfDocId(p.id,m))}
 async function pfBlobs(){const cles=pfCles();const out=[];let i=0;occupeMsg('Préparation de la synthèse…');out.push({k:'synthese',blob:await pfSynthesePdf(cles),nom:'00_Synthese_prefactures_'+ui.pfMois+'.pdf'});
-  {const B=restitution(ui.pfMois,peutPleo?ui.restVisibles!==false:false);if(B.length){occupeMsg('Préparation de la restitution Excel…');if(!window.ExcelJS)await chargerScript('https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js');const buf=await classeurRestitution(window.ExcelJS,B,ui.pfMois).xlsx.writeBuffer();
+  if(ui.pfMois!=='passif'){const B=restitution(ui.pfMois,peutPleo?ui.restVisibles!==false:false);if(B.length){occupeMsg('Préparation de la restitution Excel…');if(!window.ExcelJS)await chargerScript('https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js');const buf=await classeurRestitution(window.ExcelJS,B,ui.pfMois).xlsx.writeBuffer();
     out.push({k:'restitution',blob:new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),nom:'01_Restitution_Mecalux_'+ui.pfMois+'.xlsx'})}}for(const k of cles){occupeMsg('Préparation des PDF… '+(++i)+' / '+cles.length);const blob=await pfPdf(k,true);out.push({k,blob,nom:pfFile(k).normalize('NFD').replace(/[̀-ͯ]/g,'')+'.pdf'})}return out}
 async function pfSynthesePdf(cles){const JS=await chargerJsPDF();const m=ui.pfMois;const t=v=>String(v==null?'':v).replace(/[\u00a0\u202f]/g,' ').replace(/→/g,'->').replace(/½/g,' 1/2');const E2=v=>t(eur2(v));
   const doc=new JS({unit:'mm',format:'a4',orientation:'landscape'});const W=297,M=14;const NAVY=[33,50,78],PLUM=[120,78,97],MUTED=[74,84,104];
@@ -2334,7 +2345,7 @@ async function pfPdf(key,enBlob){
     didParseCell:d=>{if(d.section==='head'&&d.column.index>0)d.cell.styles.halign='right'},margin:{left:M,right:M,bottom:16}});
   let y=doc.lastAutoTable.finalY+7;
   if(pf&&pf.notes){doc.setFontSize(9);doc.setTextColor(...NAVY);doc.setFont('helvetica','bold');if(y>270){doc.addPage();y=20}doc.text('Notes',M,y);doc.setFont('helvetica','normal');doc.setTextColor(27,28,28);const ls=doc.splitTextToSize(t(pf.notes),W-2*M);doc.text(ls,M,y+5)}
-  {const n0=doc.getNumberOfPages();pfPdfSaisie(doc,p,m,t);const n1=doc.getNumberOfPages();for(let k=n0+1;k<=n1;k++)doc.movePage(k,k-n0)}
+  if(m!=='passif'){const n0=doc.getNumberOfPages();pfPdfSaisie(doc,p,m,t);const n1=doc.getNumberOfPages();for(let k=n0+1;k<=n1;k++)doc.movePage(k,k-n0)}
   const n=doc.getNumberOfPages();for(let i=1;i<=n;i++){doc.setPage(i);const PW=doc.internal.pageSize.getWidth(),PH=doc.internal.pageSize.getHeight();doc.setFontSize(8);doc.setTextColor(...MUTED);doc.text(t('Préfacture '+p.client+' · '+p.nom+' · '+moisLabel(m)+' · document de travail, non valable comme facture'),M,PH-8);doc.text(i+' / '+n,PW-M,PH-8,{align:'right'})}
   if(enBlob)return doc.output('blob');
   doc.save(pfFile(key).normalize('NFD').replace(/[̀-ͯ]/g,'')+'.pdf');toast('PDF téléchargé');
@@ -2410,6 +2421,7 @@ document.addEventListener('click',async e=>{
     case'psXlsx':await psExport();break;
     case'psFiltre':ui.ps=ui.ps||{f:'',collab:''};ui.ps.f=ui.ps.f===b.dataset.v?'':b.dataset.v;render();break;
     case'psValiderAuto':{const m={};psLignes().filter(l=>l.auto).forEach(l=>m[l.id]=l.projet);await psAttribuer(m);break}
+    case'pfPassif':ui.pfMois=ui.pfMois==='passif'?new Date().toISOString().slice(0,7):'passif';render();break;
     case'afXlsx':await afExport();break;
     case'pdValider':{const rid=ui.pdRes,m=ui.pdMois;const c=calculPerdiem(rid,m);
       const ok=await save('perdiem',rid+'_'+m,{ressourceId:rid,mois:m,joursMes:c.jours,taux:c.taux,depensesPerso:c.totPerso,montant:c.montant,detail:{parProjet:c.parProjet,perso:c.perso.map(f=>({id:f.id,date:f.date,marchand:libMarchand(f),montant:num(f.montant)}))},statut:'valide',valideLe:new Date().toISOString(),validePar:session&&session.user.email||''});
