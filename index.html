@@ -1337,9 +1337,9 @@ async function chargerPdfJs(){if(!window.pdfjsLib){await chargerScript('https://
   window.pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';return window.pdfjsLib}
 // Événements « journée entière » : barres tracées sous la ligne des dates ; le texte n'apparaît qu'au début de la barre
 async function lireAgendaPdf(pdfjsLib,data){
-  const doc=await pdfjsLib.getDocument({data,isEvalSupported:false}).promise;const OPS=pdfjsLib.OPS;const evts=[];
+  const doc=await pdfjsLib.getDocument({data,isEvalSupported:false}).promise;const OPS=pdfjsLib.OPS;const evts=[];let nbTxt=0;
   for(let n=1;n<=doc.numPages;n++){const page=await doc.getPage(n);const tc=await page.getTextContent();
-    const items=tc.items.filter(i=>i.str&&i.str.trim()).map(i=>({s:i.str,x:i.transform[4],y:i.transform[5],w:i.width}));
+    const items=tc.items.filter(i=>i.str&&i.str.trim()).map(i=>({s:i.str,x:i.transform[4],y:i.transform[5],w:i.width}));nbTxt+=items.length;
     const an=+((items.map(i=>i.s).join(' ').match(/\b(20\d\d)\b/)||[])[1]||new Date().getFullYear());
     const tetes=items.filter(i=>/(?:^|\s)(\d{1,2})\/(\d{1,2})\s*$/.test(i.s.trim()));if(!tetes.length)continue;
     const yT=Math.max(...tetes.map(t=>t.y));const cols=tetes.filter(t=>Math.abs(t.y-yT)<3).map(t=>{const mm=t.s.trim().match(/(\d{1,2})\/(\d{1,2})\s*$/);return{c:t.x+t.w/2,mo:+mm[1],j:+mm[2]}}).sort((a,b)=>a.c-b.c);
@@ -1356,6 +1356,7 @@ async function lireAgendaPdf(pdfjsLib,data){
     boites.forEach(b=>{const cle=[b.x0,b.x1,b.y0].map(v=>Math.round(v)).join(',');if(vues.has(cle))return;vues.add(cle);
       const txt=items.filter(i=>i.x>=b.x0-1&&i.x<b.x1&&i.y>=b.y0-1&&i.y<=b.y1+1).sort((p,q)=>p.x-q.x).map(i=>i.s).join(' ').replace(/\s+/g,' ').trim();if(!txt.startsWith('#'))return;
       const jours=cols.filter(c=>c.c>b.x0&&c.c<b.x1).map(c=>c.iso);if(jours.length)evts.push({txt,jours})})}
+  if(!nbTxt)throw new Error('ce PDF ne contient pas de texte lisible (il a été créé avec « Microsoft Print to PDF », qui transforme les lettres en dessins). Dans Google Agenda, imprimez avec Chrome ou Edge et choisissez la destination « Enregistrer au format PDF ».');
   return evts}
 const tokA=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim().split(' ').filter(Boolean);
 const TAGS_CONGE=['HOLIDAYS','HOLIDAY','CONGE','CONGES','CP','VACANCES','ABSENCE'];
