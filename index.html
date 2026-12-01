@@ -1379,10 +1379,12 @@ function agendaRessource(a){const cle=(a.initiales.join('')+' '+a.nom.join(' '))
 function agendaProjet(cle){const al=(S.agendaAlias||{}).tags||{};if(al.hasOwnProperty(cle))return byId('projets',al[cle])?al[cle]:'';
   const T=cle.split(' ');let best='',lg=0;
   list('projets').filter(p=>!p.cloture).forEach(p=>{[tokA(p.client),tokA(p.nom),tokA((p.client||'')+' '+(p.nom||'')),tokA(p.refMecalux)].forEach(K=>{if(K.length&&K.length<=T.length&&K.every((k,i)=>T[i]===k)&&K.length>lg){lg=K.length;best=p.id}})});return best}
+const estWe=iso=>{const d=new Date(iso+'T12:00').getDay();return d===0||d===6};
 function preparerAgenda(evts){const L={};
   evts.forEach(e=>{const a=analyseEvenement(e.txt);const k=a.tag+'|'+a.personne;const l=L[k]=L[k]||Object.assign(a,{id:hashTxt(k),jours:new Set()});
-    const ouvres=e.jours.filter(iso=>{const d=new Date(iso+'T12:00').getDay();return d!==0&&d!==6});(ouvres.length?ouvres:e.jours).forEach(j=>l.jours.add(j))});
-  const lignes=Object.values(L).map(l=>Object.assign(l,{jours:[...l.jours].sort(),rid:agendaRessource(l),pid:l.phase==='conge'?'':agendaProjet(l.cleProjet)}));
+    e.jours.forEach(j=>l.jours.add(j))});
+  // les samedis et dimanches présents dans l'agenda sont gardés (travaillés) ; ils peuvent être retirés ligne par ligne
+  const lignes=Object.values(L).map(l=>{const tous=[...l.jours].sort();const sw=l.phase==='conge'&&tous.some(j=>!estWe(j));return Object.assign(l,{tous,we:tous.filter(estWe).length,sansWe:sw,jours:sw?tous.filter(j=>!estWe(j)):tous})}).map(l=>Object.assign(l,{rid:agendaRessource(l),pid:l.phase==='conge'?'':agendaProjet(l.cleProjet)}));
   lignes.filter(l=>l.phase==='conge').forEach(l=>{const m=l.jours[0]&&l.jours[0].slice(0,7);const autre=lignes.find(x=>x.rid===l.rid&&x.pid&&x.phase!=='conge');
     const cal=list('calendrier').find(c=>c.ressourceId===l.rid&&c.mois===m);const aff=list('affectations').find(a=>a.ressourceId===l.rid);l.pid=autre?autre.pid:cal?cal.projetId:aff?aff.projetId:''});
   return lignes.sort((a,b)=>a.tag.localeCompare(b.tag)||a.personne.localeCompare(b.personne))}
@@ -1393,7 +1395,7 @@ async function chargerAgenda(file){occupe('Lecture du calendrier '+file.name+'�
     const ev=await lireAgendaPdf(lib,new Uint8Array(buf));if(!ev.length){toast('Aucun événement « #PROJET Nom » trouvé dans ce PDF. Imprimez Google Agenda en vue semaine.');return}
     ui.agenda={fichier:file.name,lignes:preparerAgenda(ev),remplacer:false,filtre:''};location.hash='import-agenda';render()}
   catch(e){toast('Import impossible : '+(e.message||e))}finally{libre()}}
-function etatAgenda(l){return !l.pid&&l.phase!=='conge'?['Projet introuvable','']:!l.pid?['Projet à choisir','']:!l.rid?['Ressource à choisir','']:['À préremplir','ok']}
+function etatAgenda(l){return !l.jours.length?['Aucun jour','']:!l.pid&&l.phase!=='conge'?['Projet introuvable','']:!l.pid?['Projet à choisir','']:!l.rid?['Ressource à choisir','']:['À préremplir','ok']}
 function vImportAgenda(){const A=ui.agenda;
   let h=head('Saisie mensuelle','Import Google Agenda','<label class="btn p" style="cursor:pointer">Importer un PDF Google Agenda<input type="file" accept=".pdf" data-agenda="1" hidden></label>');
   if(!A)return h+'<section class="card"><p style="margin:0">Dans Google Agenda, affichez la <b>vue semaine</b> (ou plusieurs semaines) avec les calendriers de l\'équipe, puis <b>Imprimer → Enregistrer en PDF</b>. Chaque événement « #PROJET Initiale. Nom » préremplit les jours de la personne : <b>#CDS_PROJET</b> = développement, <b>#PROJET</b> = mise en service, <b>#HOLIDAYS</b> = congé. Les week-ends d\'un événement sur plusieurs jours ne sont pas remplis.</p></section>';
@@ -1407,7 +1409,7 @@ function vImportAgenda(){const A=ui.agenda;
   const TYP=Object.fromEntries(Object.entries(TYPES_J).map(([k,v])=>[k,v.nom]));
   const vis=L.filter(l=>!A.filtre||(A.filtre==='ok')===(etatAgenda(l)[1]==='ok'));
   h+='<section class="card"><div class="filters"><label class="f">Afficher<select data-agendafiltre="1"><option value="">Toutes les lignes</option><option value="ok"'+(A.filtre==='ok'?' selected':'')+'>À préremplir</option><option value="ko"'+(A.filtre==='ko'?' selected':'')+'>Ignorées</option></select></label><span class="small muted" style="align-self:end;padding-bottom:10px">Choisir un projet pour un tag l\'applique à toutes ses lignes et s\'en souvient pour les prochains imports.</span></div><div class="scroll"><table class="tbl"><thead><tr><th>Événement</th><th>Personne</th><th>Ressource</th><th>Projet</th><th>Type</th><th class="n">Jours</th><th>État</th></tr></thead><tbody>'+
-    vis.map(l=>{const e=etatAgenda(l);return '<tr data-ag="'+l.id+'"><td style="font-weight:700">#'+esc(l.tag)+'</td><td class="small">'+esc(l.personne||'—')+'</td><td><select data-agr="1" aria-label="Ressource">'+optR(l.rid)+'</select></td><td><select data-agp="1" aria-label="Projet">'+optP(l.pid,l.phase==='conge'?'— projet du congé —':'— ne pas importer —')+'</select></td><td><select data-agt="1" aria-label="Type">'+Object.entries(TYP).map(([k,v])=>'<option value="'+k+'"'+(k===l.phase?' selected':'')+'>'+v+'</option>').join('')+'</select></td><td class="n"><b>'+l.jours.length+'</b><div class="small muted">'+dateFr(l.jours[0])+(l.jours.length>1?' → '+dateFr(l.jours[l.jours.length-1]):'')+'</div></td><td><span class="pill'+(e[1]?' ok':'')+'">'+e[0]+'</span></td></tr>'}).join('')+'</tbody></table></div>'+
+    vis.map(l=>{const e=etatAgenda(l);return '<tr data-ag="'+l.id+'"><td style="font-weight:700">#'+esc(l.tag)+'</td><td class="small">'+esc(l.personne||'—')+'</td><td><select data-agr="1" aria-label="Ressource">'+optR(l.rid)+'</select></td><td><select data-agp="1" aria-label="Projet">'+optP(l.pid,l.phase==='conge'?'— projet du congé —':'— ne pas importer —')+'</select></td><td><select data-agt="1" aria-label="Type">'+Object.entries(TYP).map(([k,v])=>'<option value="'+k+'"'+(k===l.phase?' selected':'')+'>'+v+'</option>').join('')+'</select></td><td class="n"><b>'+l.jours.length+'</b><div class="small muted">'+dateFr(l.tous[0])+(l.tous.length>1?' → '+dateFr(l.tous[l.tous.length-1]):'')+'</div>'+(l.we?'<label class="small" style="display:inline-flex;gap:4px;align-items:center;justify-content:flex-end"><input type="checkbox" data-agwe="1"'+(l.sansWe?'':' checked')+'> dont '+l.we+' j de week-end</label>':'')+'</td><td><span class="pill'+(e[1]?' ok':'')+'">'+e[0]+'</span></td></tr>'}).join('')+'</tbody></table></div>'+
     '<div class="row"><label class="row small" style="font-weight:600"><input type="checkbox" data-agrempl="1"'+(A.remplacer?' checked':'')+'> Remplacer les jours déjà saisis (sinon seuls les jours vides sont remplis)</label><span class="sp"></span><button class="btn p" data-act="agendaSave"'+(ok.length?'':' disabled')+'>Préremplir '+nf(nbJ)+' jours dans la saisie</button></div></section>';
   return h}
 async function enregistrerAgenda(){const A=ui.agenda;if(!A)return;const ok=A.lignes.filter(l=>etatAgenda(l)[1]==='ok');if(!ok.length)return;
@@ -2429,6 +2431,7 @@ document.addEventListener('change',async e=>{
     if(error){handleErr(error);t.checked=!v;return}S.droits[ro+'|'+rub]=v;toast(ROLES[ro]+' : '+(ROUTES.find(r=>r[0]===rub)||[,rub])[1]+(v?' autorisé':' masqué'));return}
   if(t.dataset.roleEmail){const em=t.dataset.roleEmail,ro=t.value;const {error}=await sb.from('mecalux_equipe').update({role:ro}).eq('email',em);if(error){handleErr(error);chargerAcces();return}toast(em+' : '+ROLES[ro]);chargerAcces();return}
   if(t.dataset.agenda&&t.files&&t.files[0]){const f=t.files[0];t.value='';await chargerAgenda(f);return}
+  if(ui.agenda&&t.dataset.agwe){const l=ui.agenda.lignes.find(x=>x.id===t.closest('tr[data-ag]').dataset.ag);if(l){l.sansWe=!t.checked;l.jours=l.sansWe?l.tous.filter(j=>!estWe(j)):l.tous}render();return}
   if(ui.agenda&&(t.dataset.agr||t.dataset.agp||t.dataset.agt)){const l=ui.agenda.lignes.find(x=>x.id===t.closest('tr[data-ag]').dataset.ag);if(!l)return;
     if(t.dataset.agr){l.rid=t.value;if(t.value)await memoAgenda('res',(l.initiales.join('')+' '+l.nom.join(' ')).trim(),t.value)}
     if(t.dataset.agt){l.phase=t.value}
