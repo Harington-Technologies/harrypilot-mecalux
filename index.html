@@ -1515,6 +1515,7 @@ async function afCharger(){if(ui.af&&ui.af.charge)return;ui.af={charge:true,f:{c
     ui.af.amex=d.amex.map(r=>({src:'Amex',id:r[0],date:r[1],marchand:r[2],cat:r[3],net:r[4],detail:r[5],passager:r[6],maroc:r[7],auto:r[8]||''}));
     ui.af.fact=d.fact.map(r=>({id:r[0],num:r[1],source:r[2],date:r[3],contrat:r[4],collab:r[5],code:r[6],lib:r[7],montant:r[8],nature:r[9],per:r[10],mois:r[11],fichier:r[12]}));
     ui.af.passif=(d.passif||[]).map(r=>({id:r[0],num:r[1],date:r[2],contrat:r[3],code:r[4],desc:r[5],qte:r[6],pu:r[7],montant:r[8],collab:r[9],per:r[10],nat:r[11]}));
+    ui.af.force=d.force||{};
     ui.af.oct=d.oct.map(r=>({collab:r[0],lib:r[1],cat:r[2],montant:r[3],note:r[4],match:r[5]}));
     ui.af.pret=true}catch(e){ui.af.err=e.message||String(e)}
   render()}
@@ -1541,6 +1542,7 @@ function afCalcul(){const A=ui.af,at=afAmexAttr();
   const D=[...A.pleo.map(e=>Object.assign({},e)),...amex];
   D.forEach(e=>{e.doc='';e.docF='';
     if(e.src==='Amex'&&(e.collab==='perso'||AF_EXCLUS.includes(e.collab)||/^hors:Rami/.test(e.collab))){e.statut='exclu';return}
+    if(A.force&&A.force[e.id]){e.statut='prefacture';e.doc=A.force[e.id];e.forfait=0;return}
     const bs=A.fact.filter(b=>afCouvre(b,e));const f=bs.find(b=>b.source==='Facture');
     if(f){e.statut='facture';e.doc=f.num;e.docF=f.fichier}
     else if(bs.length){e.statut='prefacture';e.doc=bs[0].num;e.docF=bs[0].fichier}
