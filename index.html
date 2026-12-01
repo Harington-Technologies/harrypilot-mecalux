@@ -533,7 +533,7 @@ const ROLES={admin:'Admin Harington',superuser:'Super user Harington',harington:
 // Droits par rubrique : réglables par l'admin (page Accès), avec des verrous imposés par la sécurité de la base
 const PROFILS_DROITS=['superuser','harington','mecalux'];
 function verrouDroit(role,k){if(role==='admin')return true;if(k==='acces'||k==='marges')return false;
-  if(k==='perdiem'&&role!=='superuser')return false;if((k==='import-pleo'||k==='analyse-frais')&&role==='mecalux')return false;
+  if(k==='perdiem'&&role!=='superuser')return false;if((k==='import-pleo'||k==='analyse-frais'||k==='passif')&&role==='mecalux')return false;
   if(k==='tableau-de-bord')return true;return null}
 function droit(role,k){const v=verrouDroit(role,k);if(v!==null)return v;const d=(S.droits||{})[role+'|'+k];return d===undefined?true:!!d}
 function rubriqueDe(k){return k.startsWith('projet-')?'projets':k.startsWith('prefacture-')?'prefactures':k==='import-agenda'?'saisie':k}
@@ -550,6 +550,7 @@ const ROUTES=[
   ['restitutions','Restitutions Mecalux','rest'],
   ['regles','Règles de frais','regles'],
   ['analyse-frais','Analyse des frais','rest'],
+  ['passif','Passif','rest'],
   ['perdiem','Per diem','calc'],
   ['marges','Marges','rest'],
   ['acces','Accès','acces']
@@ -574,7 +575,7 @@ function render(){
   try{
     if(r.startsWith('projet-'))html=vProjet(r.slice(7));
     else if(r.startsWith('prefacture-'))html=vPrefacture(r.slice(11));
-    else html=({'tableau-de-bord':vDash,projets:vProjets,ressources:vRessources,planning:vPlanning,calculateur:vCalc,saisie:vSaisie,'import-pleo':vImportPleo,prefactures:vPrefactures,marges:vMarges,restitutions:vRestitutions,'analyse-frais':vAnalyseFrais,perdiem:vPerdiem,'import-agenda':vImportAgenda,regles:vRegles,acces:vAcces}[r]||vDash)();
+    else html=({'tableau-de-bord':vDash,projets:vProjets,ressources:vRessources,planning:vPlanning,calculateur:vCalc,saisie:vSaisie,'import-pleo':vImportPleo,prefactures:vPrefactures,marges:vMarges,restitutions:vRestitutions,'analyse-frais':vAnalyseFrais,passif:vPassif,perdiem:vPerdiem,'import-agenda':vImportAgenda,regles:vRegles,acces:vAcces}[r]||vDash)();
   }catch(e){console.error(e);html='<div class="card">Erreur d\'affichage : '+esc(e.message)+'</div>'}
   if(dbState==='login'){location.replace('connexion.html');return}
   if(dbState==='config'){m.innerHTML='<section class="card"><h1>Configuration manquante</h1><p style="margin:0">La configuration Supabase du site (assets/js/config.js) est introuvable.</p></section>';return}
@@ -1513,6 +1514,7 @@ async function afCharger(){if(ui.af&&ui.af.charge)return;ui.af={charge:true,f:{c
     ui.af.pleo=d.pleo.map(r=>({src:'Pleo',id:r[0],date:r[1],collab:r[2],titulaire:r[3],marchand:r[4],cat:r[5],net:r[6],oct:r[7]}));
     ui.af.amex=d.amex.map(r=>({src:'Amex',id:r[0],date:r[1],marchand:r[2],cat:r[3],net:r[4],detail:r[5],passager:r[6],maroc:r[7],auto:r[8]||''}));
     ui.af.fact=d.fact.map(r=>({id:r[0],num:r[1],source:r[2],date:r[3],contrat:r[4],collab:r[5],code:r[6],lib:r[7],montant:r[8],nature:r[9],per:r[10],mois:r[11],fichier:r[12]}));
+    ui.af.passif=(d.passif||[]).map(r=>({id:r[0],num:r[1],date:r[2],contrat:r[3],code:r[4],desc:r[5],qte:r[6],pu:r[7],montant:r[8],collab:r[9],per:r[10],nat:r[11]}));
     ui.af.oct=d.oct.map(r=>({collab:r[0],lib:r[1],cat:r[2],montant:r[3],note:r[4],match:r[5]}));
     ui.af.pret=true}catch(e){ui.af.err=e.message||String(e)}
   render()}
@@ -1687,6 +1689,94 @@ async function afExport(){if(!ui.af||!ui.af.pret)return;let EX;try{toast('Prépa
   feuille('Facturé','Lignes de frais facturées',['Document','N°','Date','Collaborateur','Nature','Début','Fin','Mois','Libellé','Montant'],ui.af.fact.map(b=>[b.source,b.num,b.date?new Date(b.date+'T12:00'):'',b.collab?afNom(b.collab):'Non attribué',{reel:'Au réel',carbpeage:'Carburant et péage',forfait:'Forfait'}[b.nature]||b.nature,b.per?new Date(b.per[0]+'T12:00'):'',b.per?new Date(b.per[1]+'T12:00'):'',b.mois||'',b.lib,b.montant]),[16,14,11,26,16,11,11,9,50,12],[10]);
   wb.worksheets.forEach(ws=>ws.eachRow((r,i)=>{if(i>3)r.eachCell(c=>{if(c.value instanceof Date)c.numFmt='dd/mm/yyyy'})}));
   const buf=await wb.xlsx.writeBuffer();const url=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));const a=document.createElement('a');a.href=url;a.download='Analyse des frais non facturés '+F.du+' à '+F.au+'.xlsx';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000)}
+/* ---------- passif : préfactures de Zakia sans bon de commande, refaites par projet ---------- */
+const PS_NAT={presta:'Prestations',frais:'Frais de déplacement',perdiem:'Per diem'};
+const psAttr=()=>((S.analyseAttrib||{}).passif)||{};
+function psSuggestion(l,MS){const jd=s=>new Date(s+'T12:00')/864e5;const [d0,d1]=l.per.map(jd);let best=null;
+  MS.filter(m=>m.collab===l.collab&&m.projet).forEach(m=>{const a=jd(m.deb),b=jd(m.fin);const ov=Math.min(d1,b)-Math.max(d0,a);const sc=ov>=0?1000+ov:-Math.max(a-d1,d0-b);if(sc>-31&&(!best||sc>best.sc))best={sc,p:m.projet}});
+  if(best)return best.p;
+  // à défaut : le projet le plus fréquent du collaborateur parmi les lignes déjà rattachées à la main
+  const A=psAttr(),c={};ui.af.passif.forEach(x=>{if(x.collab===l.collab&&A[x.id])c[A[x.id]]=(c[A[x.id]]||0)+1});const k=Object.keys(c).sort((a,b)=>c[b]-c[a])[0];return k||''}
+function psLignes(){const A=psAttr();const MS=afMissions(afCalcul());return ui.af.passif.map(l=>{const man=A[l.id];const sug=man?'':psSuggestion(l,MS);return Object.assign({},l,{projet:man||sug,auto:!man&&!!sug})})}
+function vPassif(){let h=head('Analyse','Passif · préfactures sans bon de commande',ui.af&&ui.af.pret?'<button class="btn o" data-act="psPdf">Générer les préfactures (par projet)</button>'+(peutPleo?'<button class="btn p" data-act="psEnv">Envoyer les préfactures…</button>':'')+'<button class="btn o" data-act="psXlsx">Export Excel</button>':'');
+  if(!ui.af||!ui.af.charge){if(sb&&dbState==='ok')afCharger();return h+'<div class="empty">Chargement…</div>'}
+  if(ui.af.err)return h+'<div class="empty">Données illisibles : '+esc(ui.af.err)+'</div>';
+  if(!ui.af.pret)return h+'<div class="empty">Déchiffrement des données…</div>';
+  if(!ui.af.passif)return h+'<div class="empty">Aucune donnée de passif.</div>';
+  const P=ui.ps=ui.ps||{f:'',collab:''};const L=psLignes();const V=L.filter(l=>(!P.collab||l.collab===P.collab)&&(!P.f||(P.f==='non'?!l.projet:P.f==='auto'?l.auto:l.projet===P.f)));
+  const tot=L.reduce((x,l)=>x+l.montant,0),nat=k=>L.filter(l=>l.nat===k).reduce((x,l)=>x+l.montant,0),sans=L.filter(l=>!l.projet);
+  h+='<div class="note i small" style="margin:0 0 12px">'+esc(ui.af.meta.passif||'')+'. Chaque ligne des préfactures de Zakia est rattachée à un projet : le projet est proposé d\'après les missions rattachées dans l\'Analyse des frais (même collaborateur, mêmes dates) ; vérifiez-le ou changez-le. On génère ensuite une préfacture par projet.</div>';
+  h+='<section class="kpis">'+kpi('Passif total',eur2(tot),new Set(L.map(l=>l.num)).size+' préfactures · '+L.length+' lignes')+kpi('Prestations',eur2(nat('presta')),'jours facturés')+kpi('Frais de déplacement',eur2(nat('frais')),'au réel')+kpi('Per diem',eur2(nat('perdiem')),'forfaits')+
+    '<div class="kpi"'+(sans.length?' style="border-color:var(--bad)"':'')+'><span class="l">Sans projet</span><span class="v"'+(sans.length?' style="color:var(--bad)"':'')+'>'+eur2(sans.reduce((x,l)=>x+l.montant,0))+'</span><span class="s">'+sans.length+' ligne'+(sans.length>1?'s':'')+' · '+L.filter(l=>l.auto).length+' proposées à vérifier</span></div></section>';
+  // par projet
+  const G={};L.forEach(l=>{const k=l.projet||'';G[k]=G[k]||{presta:0,frais:0,perdiem:0,n:0,c:new Set()};G[k][l.nat]+=l.montant;G[k].n++;G[k].c.add(l.collab)});
+  h+='<section class="card"><h2 style="margin:0 0 8px">Par projet</h2><div class="scroll"><table class="tbl"><thead><tr><th>Projet</th><th class="n">Lignes</th><th class="n">Prestations</th><th class="n">Frais</th><th class="n">Per diem</th><th class="n">Total HT</th><th>Collaborateurs</th></tr></thead><tbody>'+
+    Object.keys(G).sort((a,b)=>(a?0:1)-(b?0:1)||afProjNom(a).localeCompare(afProjNom(b))).map(k=>{const g=G[k];return '<tr><td><button class="lnk" data-act="psFiltre" data-v="'+esc(k||'non')+'">'+(k?'<b>'+esc(afProjNom(k))+'</b>':'<span style="color:var(--bad);font-weight:700">Sans projet</span>')+'</button></td><td class="n">'+g.n+'</td><td class="n">'+eur2(g.presta)+'</td><td class="n">'+eur2(g.frais)+'</td><td class="n">'+eur2(g.perdiem)+'</td><td class="n" style="font-weight:800">'+eur2(g.presta+g.frais+g.perdiem)+'</td><td class="small">'+[...g.c].map(c=>esc(afNom(c))).join(', ')+'</td></tr>'}).join('')+
+    '<tr style="font-weight:800"><td>Total</td><td class="n">'+L.length+'</td><td class="n">'+eur2(nat('presta'))+'</td><td class="n">'+eur2(nat('frais'))+'</td><td class="n">'+eur2(nat('perdiem'))+'</td><td class="n">'+eur2(tot)+'</td><td></td></tr></tbody></table></div></section>';
+  // lignes
+  const collabs=[...new Set(L.map(l=>l.collab))].sort((a,b)=>afNom(a).localeCompare(afNom(b)));const Pj=list('projets').slice().sort((a,b)=>(a.client+a.nom).localeCompare(b.client+b.nom));
+  h+='<section class="card"><div class="filters"><label class="f">Projet<select data-ps="f"><option value="">Tous</option><option value="non"'+(P.f==='non'?' selected':'')+'>Sans projet</option><option value="auto"'+(P.f==='auto'?' selected':'')+'>Proposés, à vérifier</option>'+Pj.map(p=>'<option value="'+esc(p.id)+'"'+(P.f===p.id?' selected':'')+'>'+esc(p.client+' · '+p.nom)+'</option>').join('')+'</select></label><label class="f">Collaborateur<select data-ps="collab"><option value="">Tous</option>'+collabs.map(c=>'<option value="'+esc(c)+'"'+(P.collab===c?' selected':'')+'>'+esc(afNom(c))+'</option>').join('')+'</select></label>'+
+    (L.some(l=>l.auto)&&peutPleo?'<div class="row" style="align-self:end"><button class="btn o sm" data-act="psValiderAuto">Valider toutes les propositions</button></div>':'')+'</div>'+
+    '<div class="scroll" style="max-height:640px"><table class="tbl"><thead><tr><th>Préfacture Zakia</th><th>Collaborateur</th><th>Désignation</th><th>Période</th><th class="n">Qté × PU</th><th class="n">Montant HT</th><th>Projet</th></tr></thead><tbody>'+
+    V.map(l=>'<tr><td style="white-space:nowrap"><b>'+esc(l.num)+'</b><div class="small muted">'+dateFr(l.date)+' · '+esc(l.contrat)+'</div></td><td class="small">'+esc(afNom(l.collab))+'</td><td class="small">'+esc(l.desc.replace(/^Assistance technique_/,''))+'<div class="muted">'+esc(PS_NAT[l.nat])+'</div></td><td class="small" style="white-space:nowrap">'+dateFr(l.per[0])+(l.per[1]!==l.per[0]?'<div class="muted">→ '+dateFr(l.per[1])+'</div>':'')+'</td><td class="n small">'+nf(l.qte)+' × '+eur2(l.pu)+'</td><td class="n" style="font-weight:700">'+eur2(l.montant)+'</td><td><select data-psproj="'+esc(l.id)+'"'+(peutPleo?'':' disabled')+' style="max-width:220px'+(l.auto?';border-color:#C9A227':'')+'"><option value="">— projet —</option>'+Pj.map(p=>'<option value="'+esc(p.id)+'"'+(l.projet===p.id?' selected':'')+'>'+esc(p.client+' · '+p.nom)+'</option>').join('')+'</select>'+(l.auto?'<div class="small" style="color:#9A7A10">proposé, à vérifier</div>':'')+'</td></tr>').join('')+'</tbody></table></div></section>';
+  return h}
+async function psAttribuer(maj){const a=Object.assign({},S.analyseAttrib||{});a.passif=Object.assign({},a.passif||{},maj);Object.keys(a.passif).forEach(k=>{if(!a.passif[k])delete a.passif[k]});S.analyseAttrib=a;render();
+  const {error}=await sb.from(TBL('config')).upsert({id:'analyse_attrib',data:a,maj_le:new Date().toISOString()});if(error)handleErr(error);else toast('Projet enregistré')}
+async function psPdf(enBlob){if(!ui.af||!ui.af.pret)return;let JS;try{if(!enBlob)toast('Préparation des préfactures…');JS=await chargerJsPDF()}catch(e){if(enBlob)throw e;toast(e.message);return}
+  const L=psLignes().filter(l=>!ui.ps||!ui.ps.collab||l.collab===ui.ps.collab);const sans=L.filter(l=>!l.projet);
+  if(sans.length&&!enBlob&&!confirm(sans.length+' ligne(s) sans projet ('+eur2(sans.reduce((x,l)=>x+l.montant,0))+') : elles iront dans une préfacture « projet non rattaché ». Continuer ?'))return;
+  const t=v=>String(v==null?'':v).replace(/[  ]/g,' ').replace(/→/g,'->');const E2=v=>t(eur2(v));const dc=d=>d.split('-').reverse().join('/');
+  const groupes=[...new Set(L.map(l=>l.projet||''))].sort((a,b)=>(a?0:1)-(b?0:1)||afProjNom(a).localeCompare(afProjNom(b)));const sorties=[];
+  for(const gp of groupes){const Lg=L.filter(l=>(l.projet||'')===gp);const pj=gp?byId('projets',gp):null;
+    const doc=new JS({unit:'mm',format:'a4'});const W=210,M=14;const NAVY=[33,50,78],PLUM=[120,78,97],MUTED=[74,84,104],BG=[241,244,247];
+    const tot=Lg.reduce((x,l)=>x+l.montant,0);const d0=Lg.map(l=>l.per[0]).sort()[0],d1=Lg.map(l=>l.per[1]).sort().pop();
+    doc.setFillColor(...NAVY);doc.rect(0,0,W,28,'F');doc.setTextColor(255,255,255);doc.setFont('helvetica','bold');doc.setFontSize(16);doc.text(t('Préfacture · pour validation'),M,13);
+    doc.setFont('helvetica','normal');doc.setFontSize(9.5);doc.text(t('Pilotage équipe Mecalux · éditée le '+new Date().toLocaleDateString('fr-FR')),M,21);
+    doc.setFont('helvetica','bold');doc.setFontSize(11);doc.text(t('Régularisation'),W-M,13,{align:'right'});
+    doc.setTextColor(...NAVY);doc.setFontSize(14);doc.text(t('MECALUX FRANCE · '+(pj?(pj.client||'')+' · '+(pj.nom||'')+(pj.site?' ('+pj.site+')':''):'projet non rattaché')),M,39);
+    doc.setFont('helvetica','normal');doc.setFontSize(9.5);doc.setTextColor(...MUTED);doc.text(t((pj&&pj.refMecalux?'Réf. Mecalux '+pj.refMecalux+' · ':'')+'Prestations et frais du '+dc(d0)+' au '+dc(d1)+', repris des préfactures en attente de bon de commande'),M,45);
+    const body=[],cs=[...new Set(Lg.map(l=>l.collab))].sort((a,b)=>afNom(a).localeCompare(afNom(b)));
+    cs.forEach(c=>{const Lc=Lg.filter(l=>l.collab===c).sort((a,b)=>a.per[0].localeCompare(b.per[0])),st=Lc.reduce((x,l)=>x+l.montant,0);
+      body.push([{content:t((c.startsWith('hors:')?'':c+' · ')+afNom(c).replace(' (hors ressources)','')),colSpan:5,styles:{fillColor:NAVY,textColor:255,fontStyle:'bold',fontSize:10}}]);
+      Lc.forEach(l=>body.push([{content:t(l.desc.replace(/^Assistance technique_/,'')),styles:{fontSize:8.5}},{content:t(l.num),styles:{textColor:MUTED,fontSize:7.5}},{content:t(nf(l.qte)),styles:{halign:'right'}},{content:E2(l.pu),styles:{halign:'right'}},{content:E2(l.montant),styles:{halign:'right',fontStyle:'bold'}}]));
+      body.push([{content:t('Sous-total '+afNom(c).replace(' (hors ressources)','')),colSpan:4,styles:{halign:'right',textColor:MUTED,fontSize:8.5}},{content:E2(st),styles:{halign:'right',fontStyle:'bold',fillColor:BG}}])});
+    const foot=Object.keys(PS_NAT).filter(k=>Lg.some(l=>l.nat===k)).map(k=>[{content:t('Total '+PS_NAT[k].toLowerCase()),colSpan:4,styles:{fontStyle:'normal',textColor:MUTED}},{content:E2(Lg.filter(l=>l.nat===k).reduce((x,l)=>x+l.montant,0)),styles:{halign:'right',fontStyle:'normal',textColor:[27,28,28]}}]);
+    foot.push([{content:'Total HT',colSpan:4,styles:{fillColor:PLUM,textColor:255,fontStyle:'bold',fontSize:11}},{content:E2(tot),styles:{halign:'right',fillColor:PLUM,textColor:255,fontStyle:'bold',fontSize:11}}]);
+    doc.autoTable({startY:51,head:[['Désignation','Préfacture d\'origine','Qté','PU HT','Montant HT']],body,foot,showFoot:'lastPage',
+      styles:{fontSize:9,cellPadding:1.8,textColor:[27,28,28],lineColor:[228,233,240],lineWidth:{bottom:0.1}},headStyles:{fillColor:[255,255,255],textColor:MUTED,fontStyle:'bold',fontSize:8,lineWidth:{bottom:0.4},lineColor:NAVY},
+      footStyles:{fillColor:[255,255,255]},columnStyles:{0:{cellWidth:'auto'},1:{cellWidth:34},2:{cellWidth:14,halign:'right'},3:{cellWidth:24,halign:'right'},4:{cellWidth:26,halign:'right'}},didParseCell:d=>{if(d.section==='head'&&d.column.index>=2)d.cell.styles.halign='right'},margin:{left:M,right:M,bottom:16}});
+    const n=doc.getNumberOfPages();for(let i=1;i<=n;i++){doc.setPage(i);const PH=doc.internal.pageSize.getHeight();doc.setFontSize(8);doc.setTextColor(...MUTED);doc.text(t('Préfacture '+(pj?pj.client+' '+pj.nom:'non rattachée')+' · reprise du passif au 30/09/2026 · document de travail, non valable comme facture'),M,PH-8);doc.text(i+' / '+n,W-M,PH-8,{align:'right'})}
+    const nom=('Prefacture_'+(pj?(pj.client+'_'+pj.nom):'non_rattache')+'_passif_2026-09').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^\w-]+/g,'_').replace(/_+/g,'_')+'.pdf';
+    sorties.push({blob:doc.output('blob'),nom,tot,projet:gp})}
+  const totG=sorties.reduce((x,o)=>x+o.tot,0);
+  if(enBlob)return {fichiers:sorties,tot:totG};
+  const dl=(b,n)=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=n;document.body.appendChild(a);a.click();a.remove()};
+  if(sorties.length===1){dl(sorties[0].blob,sorties[0].nom);toast('Préfacture téléchargée · '+eur2(totG));return}
+  const Z=await chargerJSZip();const z=new Z();sorties.forEach(o=>z.file(o.nom,o.blob));dl(await z.generateAsync({type:'blob'}),'Prefactures_passif_par_projet_2026-09.zip');
+  toast(sorties.length+' préfactures (une par projet) téléchargées · '+eur2(totG))}
+async function psEnvoyer(){if(!peutPleo){toast('Envoi réservé à l\'équipe Harington');return}
+  const sans=psLignes().filter(l=>!l.projet);if(sans.length&&!confirm(sans.length+' ligne(s) sans projet : elles partiront dans une préfacture « projet non rattaché ». Continuer ?'))return;
+  occupe('Chargement de l\'équipe…');let eq=[];try{const r=await sb.from('mecalux_equipe').select('email,nom,role').order('nom');if(r.error)throw r.error;eq=r.data||[]}catch(e){libre();handleErr(e);return}libre();
+  const ROLE={admin:'Administrateur',superuser:'Harington',harington:'Harington',mecalux:'Mecalux'};const moi=moiEmail();
+  document.getElementById('dlgBody').innerHTML='<h2>Envoyer les préfactures du passif</h2><p class="small muted" style="margin:0 0 10px">Une préfacture par projet, en PDF joints à un seul e-mail.</p>'+
+    '<div style="max-height:300px;overflow:auto;border:1px solid var(--line,#e4e9f0);border-radius:10px;padding:6px 10px">'+eq.slice().sort((x,y)=>((y.email||'').toLowerCase()===moi)-((x.email||'').toLowerCase()===moi)).map(x=>{const lui=(x.email||'').toLowerCase()===moi;return '<label style="display:flex;gap:10px;align-items:center;padding:6px 0;cursor:pointer"><input type="checkbox" name="psDest" value="'+esc(x.email)+'"'+(lui?' checked':'')+'><span><b>'+esc(x.nom||x.email)+'</b>'+(lui?' <span class="small muted">(moi)</span>':'')+' <span class="small muted">· '+esc(ROLE[x.role]||x.role||'')+'</span><br><span class="small muted">'+esc(x.email)+'</span></span></label>'}).join('')+'</div>'+
+    '<label class="f" style="margin-top:12px">Message<textarea id="psMsg" rows="6" maxlength="2000">Bonjour,\n\nVeuillez trouver ci-joint les préfactures du passif au 30/09/2026 (prestations et frais en attente de bon de commande), refaites par projet.\n\nCordialement</textarea></label>'+
+    '<div class="row"><span class="sp"></span><button class="btn o" data-dlg="close">Annuler</button><button class="btn p" id="psGo">Envoyer</button></div>';
+  dlg.showModal();
+  document.getElementById('psGo').onclick=async()=>{const a=[...document.querySelectorAll('input[name=psDest]:checked')].map(x=>x.value);if(!a.length){toast('Choisissez au moins un destinataire');return}
+    const message=document.getElementById('psMsg').value;dlg.close();occupe('Préparation des préfactures…');
+    try{const x=await psPdf(true);const dir='prefactures/partage/'+Date.now()+'-'+Math.random().toString(36).slice(2,8)+'/';const fichiers=[];
+      for(const o of x.fichiers){occupeMsg('Envoi des fichiers : '+(fichiers.length+1)+' / '+x.fichiers.length+'…');const chemin=dir+o.nom;const {error}=await sb.storage.from(BUCKET_J).upload(chemin,o.blob,{contentType:'application/pdf'});if(error)throw error;fichiers.push({chemin,nom:o.nom})}
+      occupeMsg('Envoi de l\'e-mail…');const cfg=window.HTP_CONFIG;const r=await fetch(cfg.supabaseUrl+'/functions/v1/mecalux-acces',{method:'POST',headers:{'Content-Type':'application/json',apikey:cfg.supabaseAnonKey,Authorization:'Bearer '+session.access_token},body:JSON.stringify({action:'partager_prefactures',a,fichiers,mois:'',message})});
+      const j=await r.json().catch(()=>({}));if(!r.ok||!j.ok)throw new Error(j.erreur||'Envoi impossible');
+      toast(x.fichiers.length+' préfacture'+(x.fichiers.length>1?'s':'')+' ('+eur2(x.tot)+') envoyée'+(x.fichiers.length>1?'s':'')+' à '+a.length+' destinataire'+(a.length>1?'s':''))}catch(e){toast('Envoi impossible : '+(e.message||e))}finally{libre()}}}
+async function psExport(){let EX;try{if(!window.ExcelJS)await chargerScript('https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js');EX=window.ExcelJS}catch(e){toast('Export indisponible');return}
+  const L=psLignes();const wb=new EX.Workbook();const ws=wb.addWorksheet('Passif',{views:[{state:'frozen',ySplit:1}]});
+  ws.columns=[{header:'Préfacture Zakia',key:'num',width:22},{header:'Date',key:'date',width:11},{header:'Contrat',key:'contrat',width:15},{header:'Collaborateur',key:'c',width:26},{header:'Nature',key:'nat',width:18},{header:'Désignation',key:'desc',width:60},{header:'Début',key:'d0',width:11},{header:'Fin',key:'d1',width:11},{header:'Qté',key:'qte',width:8},{header:'PU HT',key:'pu',width:12},{header:'Montant HT',key:'m',width:13},{header:'Projet',key:'p',width:30},{header:'Rattachement',key:'r',width:14}];
+  ws.getRow(1).font={bold:true,color:{argb:'FFFFFFFF'}};ws.getRow(1).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF21324E'}};
+  L.forEach(l=>ws.addRow({num:l.num,date:new Date(l.date+'T12:00'),contrat:l.contrat,c:afNom(l.collab),nat:PS_NAT[l.nat],desc:l.desc,d0:new Date(l.per[0]+'T12:00'),d1:new Date(l.per[1]+'T12:00'),qte:l.qte,pu:l.pu,m:l.montant,p:l.projet?afProjNom(l.projet):'',r:l.projet?(l.auto?'proposé':'validé'):'sans projet'}));
+  ['date','d0','d1'].forEach(k=>ws.getColumn(k).numFmt='dd/mm/yyyy');['pu','m'].forEach(k=>ws.getColumn(k).numFmt='#,##0.00 €');ws.autoFilter={from:'A1',to:'M1'};
+  const buf=await wb.xlsx.writeBuffer();const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));a.download='Passif_prefactures_par_projet_2026-09.xlsx';document.body.appendChild(a);a.click();a.remove()}
 /* ---------- restitutions : suivi des prestations par projet ---------- */
 function moisPrecedent(){const d=new Date();d.setDate(1);d.setMonth(d.getMonth()-1);return d.toISOString().slice(0,7)}
 function libProjet(p){return String(p.client||'').toUpperCase()+(p.nom?' · '+p.nom:'')}
@@ -2309,6 +2399,11 @@ document.addEventListener('click',async e=>{
     case'afRaz':if(ui.af){ui.af.f={collab:'',type:'',statut:'',source:'',du:'2026-01',au:'2026-09',q:''};render()}break;
     case'afPf':await afPrefacturePdf();break;
     case'afPfEnv':await afEnvoyerPf();break;
+    case'psPdf':await psPdf();break;
+    case'psEnv':await psEnvoyer();break;
+    case'psXlsx':await psExport();break;
+    case'psFiltre':ui.ps=ui.ps||{f:'',collab:''};ui.ps.f=ui.ps.f===b.dataset.v?'':b.dataset.v;render();break;
+    case'psValiderAuto':{const m={};psLignes().filter(l=>l.auto).forEach(l=>m[l.id]=l.projet);await psAttribuer(m);break}
     case'afXlsx':await afExport();break;
     case'pdValider':{const rid=ui.pdRes,m=ui.pdMois;const c=calculPerdiem(rid,m);
       const ok=await save('perdiem',rid+'_'+m,{ressourceId:rid,mois:m,joursMes:c.jours,taux:c.taux,depensesPerso:c.totPerso,montant:c.montant,detail:{parProjet:c.parProjet,perso:c.perso.map(f=>({id:f.id,date:f.date,marchand:libMarchand(f),montant:num(f.montant)}))},statut:'valide',valideLe:new Date().toISOString(),validePar:session&&session.user.email||''});
@@ -2450,6 +2545,8 @@ document.addEventListener('change',async e=>{
   if(t.dataset.agrempl&&ui.agenda){ui.agenda.remplacer=t.checked;render();return}
   if(t.dataset.pdperso){const f=byId('frais',t.dataset.pdperso);if(f){const ok=await save('frais',f.id,Object.assign({},f,{perso:t.checked}));if(!ok)t.checked=!t.checked;render()}return}
   if(t.dataset.ressEmail){const em=t.dataset.ressEmail;const {error}=await sb.from('mecalux_equipe').update({ressource_id:t.value||null}).eq('email',em);if(error){handleErr(error);return}toast(em+' relié à '+((byId('ressources',t.value)||{}).nom||'aucune ressource'));chargerAcces();return}
+  if(t.dataset.psproj){await psAttribuer({[t.dataset.psproj]:t.value});return}
+  if(t.dataset.ps){ui.ps=ui.ps||{f:'',collab:''};ui.ps[t.dataset.ps]=t.value;render();return}
   if(t.dataset.afproj){await afAttribProjet(t.dataset.afproj,t.value);return}
   if(t.dataset.af&&ui.af){ui.af.f[t.dataset.af]=t.value;render();return}
   if(t.dataset.restvis){ui.restVisibles=t.checked;render();return}
