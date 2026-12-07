@@ -485,6 +485,7 @@ async function loadAll(){
     const cfg=(cfgs||[]).find(c=>c.id==='regles');
     S.regles=cfg&&cfg.data?Object.assign(clone(DEFAULT_REGLES),cfg.data):clone(DEFAULT_REGLES);
     S.moisCfg={};(cfgs||[]).forEach(c=>{if(/^mois_/.test(c.id))S.moisCfg[c.id.slice(5)]=c.data||{};if(c.id==='pleo_alias')S.pleoAlias=c.data||{};if(c.id==='agenda_alias')S.agendaAlias=c.data||{};if(c.id==='analyse_attrib')S.analyseAttrib=c.data||{}});
+    if(!MODE_DEV)await chargerDeverr().catch(()=>{});
     dbState='ok';
   }catch(e){console.error(e);dbState='erreur';authMsg=(e&&e.message)||''}
   render();
@@ -1117,11 +1118,23 @@ function vCalendrier(pid,m,resIds){
   return h;
 }
 
+const PF_PARTIES=['Envoyée à Mecalux','BDC reçu','Facturée'];
+const moisEnvoye=m=>list('prefactures').some(p=>p.mois===m&&PF_PARTIES.includes(p.statut));
+const moisVerrouille=m=>moisEnvoye(m)&&!(S.deverr||{})[m];
+async function chargerDeverr(){const {data}=await sb.from('mecalux_mois_deverrouilles').select('*');S.deverr={};(data||[]).forEach(d=>S.deverr[d.mois]=d)}
+function moisDeverrouiller(m){document.getElementById('dlgBody').innerHTML='<h2>Déverrouiller la saisie</h2><p class="small muted" style="margin:0 0 10px">'+esc(moisLabel(m).replace(/^./,c=>c.toUpperCase()))+' : les préfactures sont déjà parties chez Mecalux. Toute modification des jours ou des frais devra être signalée à Mecalux.</p><label class="f">Motif<textarea id="devMotif" rows="3" placeholder="Obligatoire"></textarea></label><div class="row"><span class="sp"></span><button class="btn o" data-dlg="close">Annuler</button><button class="btn p" id="devGo">Déverrouiller</button></div>';
+  dlg.showModal();document.getElementById('devGo').onclick=async()=>{const motif=document.getElementById('devMotif').value.trim();if(!motif){toast('Indiquez le motif.');return}
+    const {error}=await sb.from('mecalux_mois_deverrouilles').upsert({mois:m,par:moiEmail(),motif,le:new Date().toISOString()});if(error){handleErr(error);return}dlg.close();await chargerDeverr();render();toast('Saisie déverrouillée')}}
+async function moisReverrouiller(m){const {error}=await sb.from('mecalux_mois_deverrouilles').delete().eq('mois',m);if(error){handleErr(error);return}await chargerDeverr();render();toast('Saisie reverrouillée')}
 function vSaisie(){
   const m=ui.saisieMois;const pid=ui.saisieProjet||(list('projets')[0]||{}).id||'';
   let h=head('Temps passés et frais réels','Saisie mensuelle');
   h+='<div class="filters"><label class="f">Mois<input type="month" data-ui="saisieMois" value="'+m+'"></label><label class="f">Projet'+selProj('saisieProjet',pid,'').replace('data-k="saisieProjet"','data-ui="saisieProjet"')+'</label></div>';
   if(!pid)return h+'<div class="empty">Créez d\'abord un projet.</div>';
+  const verrou=moisVerrouille(m),dev=(S.deverr||{})[m];
+  if(verrou)h+='<div class="banner" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><span><b>Mois verrouillé</b> : les préfactures de '+esc(moisLabel(m))+' ont été envoyées à Mecalux, la saisie des jours et des frais est bloquée.'+(estAdmin?'':' Seul un administrateur peut la débloquer.')+'</span>'+(estAdmin&&!apercu?'<button class="btn o sm" data-act="moisDeverrouiller" data-v="'+m+'">Déverrouiller la saisie</button>':'')+'</div>';
+  else if(dev&&moisEnvoye(m))h+='<div class="banner" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:#FBF0D9;color:#6B7385"><span><b>Saisie déverrouillée</b> par '+esc(nomDeEmail(dev.par))+' le '+new Date(dev.le).toLocaleDateString('fr-FR')+(dev.motif?' · « '+esc(dev.motif)+' »':'')+'. Les préfactures de ce mois sont déjà parties : pensez à reverrouiller.</span>'+(estAdmin&&!apercu?'<button class="btn o sm" data-act="moisReverrouiller" data-v="'+m+'">Reverrouiller</button>':'')+'</div>';
+  if(verrou)h+='<div style="pointer-events:none;opacity:.6" aria-disabled="true" inert>';
   const p=byId('projets',pid);
   const aff=list('affectations').filter(a=>a.projetId===pid);
   const resIds=[...new Set(aff.map(a=>a.ressourceId).concat(list('temps').filter(t=>t.projetId===pid&&t.mois===m).map(t=>t.ressourceId)))];
@@ -1142,6 +1155,7 @@ function vSaisie(){
   if(ec.length)h+='<details><summary class="small" style="cursor:pointer;font-weight:700;color:var(--muted)">Frais écartés ('+ec.length+') · '+eur2(ec.reduce((x,f)=>x+num(f.montant),0))+'</summary><div class="scroll"><table class="tbl" style="margin-top:8px"><tbody>'+ec.map(f=>'<tr style="opacity:.75"><td class="small">'+dateFr(f.date)+'</td><td>'+esc((byId('ressources',f.ressourceId)||{}).nom||'—')+'</td><td>'+orig(f)+'</td><td class="small"><b>'+esc(f.marchand||f.categorie)+'</b></td><td class="small">'+esc(f.motif||'')+'</td><td class="n">'+eur2(f.montant)+'</td><td class="n"><button class="btn g sm" data-act="reintegrer" data-id="'+f.id+'">Réintégrer</button><button class="btn g sm" data-act="delFrais" data-id="'+f.id+'" style="color:var(--bad)" aria-label="Supprimer la dépense">Supprimer</button></td></tr>').join('')+'</tbody></table></div></details>';
   h+='<p class="small muted" style="margin:0">Hôtels, locations et billets déjà facturés par ailleurs : décochez « Refacturable » pour qu\'ils ne remontent pas dans la préfacture.</p></section>';
   h+='<div class="row"><span class="sp"></span><a class="btn p" href="#prefacture-'+pfDocId(pid,m)+'">Voir la préfacture de '+MOIS_LONG[+m.slice(5)-1]+'</a></div>';
+  if(verrou)h+='</div>';
   return h;
 }
 
@@ -2523,6 +2537,8 @@ document.addEventListener('click',async e=>{
     case'pfBdcDlg':pfBdcDlg(b.dataset.k);break;
     case'pfCpDlg':pfCpDlg(b.dataset.k);break;
     case'pfFactDlg':pfFactDlg(b.dataset.k);break;
+    case'moisDeverrouiller':moisDeverrouiller(b.dataset.v);break;
+    case'moisReverrouiller':await moisReverrouiller(b.dataset.v);break;
     case'circuitSave':{const rows=[];for(const [k] of ROLES_CIRCUIT){const nom=(document.querySelector('[data-circ-nom="'+k+'"]')||{}).value||'';const em=((document.querySelector('[data-circ-email="'+k+'"]')||{}).value||'').trim().toLowerCase();if(em&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)){toast('E-mail invalide : '+em);return}rows.push({role:k,nom:nom.trim()||null,email:em||null,maj_le:new Date().toISOString()})}
       occupe('Enregistrement…');const {error}=await sb.from('mecalux_circuit').upsert(rows);libre();if(error){handleErr(error);break}rows.forEach(r=>S.circuit[r.role]={nom:r.nom||'',email:r.email||''});toast('Circuit des préfactures enregistré');break}
     case'pfEtape':await pfEtape(b.dataset.k,b.dataset.v);break;
