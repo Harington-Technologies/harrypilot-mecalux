@@ -1119,7 +1119,8 @@ function vCalendrier(pid,m,resIds){
 }
 
 const PF_PARTIES=['Envoyée à Mecalux','BDC reçu','Facturée'];
-const moisEnvoye=m=>list('prefactures').some(p=>p.mois===m&&PF_PARTIES.includes(p.statut));
+const MOIS_CLOS='2026-09'; // passif au 30/09/2026 : septembre et avant sont clôturés
+const moisEnvoye=m=>/^\d{4}-\d{2}$/.test(m||'')&&(m<=MOIS_CLOS||list('prefactures').some(p=>p.mois===m&&PF_PARTIES.includes(p.statut)));
 const moisVerrouille=m=>moisEnvoye(m)&&!(S.deverr||{})[m];
 async function chargerDeverr(){const {data}=await sb.from('mecalux_mois_deverrouilles').select('*');S.deverr={};(data||[]).forEach(d=>S.deverr[d.mois]=d)}
 function moisDeverrouiller(m){document.getElementById('dlgBody').innerHTML='<h2>Déverrouiller la saisie</h2><p class="small muted" style="margin:0 0 10px">'+esc(moisLabel(m).replace(/^./,c=>c.toUpperCase()))+' : les préfactures sont déjà parties chez Mecalux. Toute modification des jours ou des frais devra être signalée à Mecalux.</p><label class="f">Motif<textarea id="devMotif" rows="3" placeholder="Obligatoire"></textarea></label><div class="row"><span class="sp"></span><button class="btn o" data-dlg="close">Annuler</button><button class="btn p" id="devGo">Déverrouiller</button></div>';
@@ -1132,7 +1133,7 @@ function vSaisie(){
   h+='<div class="filters"><label class="f">Mois<input type="month" data-ui="saisieMois" value="'+m+'"></label><label class="f">Projet'+selProj('saisieProjet',pid,'').replace('data-k="saisieProjet"','data-ui="saisieProjet"')+'</label></div>';
   if(!pid)return h+'<div class="empty">Créez d\'abord un projet.</div>';
   const verrou=moisVerrouille(m),dev=(S.deverr||{})[m];
-  if(verrou)h+='<div class="banner" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><span><b>Mois verrouillé</b> : les préfactures de '+esc(moisLabel(m))+' ont été envoyées à Mecalux, la saisie des jours et des frais est bloquée.'+(estAdmin?'':' Seul un administrateur peut la débloquer.')+'</span>'+(estAdmin&&!apercu?'<button class="btn o sm" data-act="moisDeverrouiller" data-v="'+m+'">Déverrouiller la saisie</button>':'')+'</div>';
+  if(verrou)h+='<div class="banner" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><span><b>Mois verrouillé</b> : '+(m<=MOIS_CLOS?esc(moisLabel(m))+' est clôturé avec le passif au 30/09/2026':'les préfactures de '+esc(moisLabel(m))+' ont été envoyées à Mecalux')+', la saisie des jours et des frais est bloquée.'+(estAdmin?'':' Seul un administrateur peut la débloquer.')+'</span>'+(estAdmin&&!apercu?'<button class="btn o sm" data-act="moisDeverrouiller" data-v="'+m+'">Déverrouiller la saisie</button>':'')+'</div>';
   else if(dev&&moisEnvoye(m))h+='<div class="banner" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:#FBF0D9;color:#6B7385"><span><b>Saisie déverrouillée</b> par '+esc(nomDeEmail(dev.par))+' le '+new Date(dev.le).toLocaleDateString('fr-FR')+(dev.motif?' · « '+esc(dev.motif)+' »':'')+'. Les préfactures de ce mois sont déjà parties : pensez à reverrouiller.</span>'+(estAdmin&&!apercu?'<button class="btn o sm" data-act="moisReverrouiller" data-v="'+m+'">Reverrouiller</button>':'')+'</div>';
   if(verrou)h+='<div style="pointer-events:none;opacity:.6" aria-disabled="true" inert>';
   const p=byId('projets',pid);
@@ -2043,9 +2044,16 @@ async function lirePleo(file){
     const recuNo=String(g(r,'receipt')).trim();const fichiers=recus[recuNo]||[];
     return {key,iso,mont:Math.round(mont*100)/100,mar,cp,owner,note,justif:fichiers.length?true:(nouveau?!!recu:true),recu:recuNo,fichiers,devise:String(g(r,'currency','billcurrency')||'EUR')}}).filter(l=>l.iso&&l.mont);
 }
+// doublon probable : même collaborateur, même date, même montant (à 1 centime près), autre dépense
+function fraisDoublons(rid,date,montant,sauf){if(!rid||!date||montant===''||montant==null)return [];const v=num(montant);
+  return list('frais').filter(f=>f.ressourceId===rid&&f.date===date&&Math.abs(num(f.montant)-v)<0.011&&!(sauf&&(sauf.id===f.id||(sauf.pleoRef&&sauf.pleoRef===f.pleoRef))))}
+const libDoublon=f=>[dateFr(f.date),(byId('ressources',f.ressourceId)||{}).nom,f.categorie,eur2(num(f.montant)),libMarchand(f)||f.note,(byId('projets',f.projetId)||{}).client,f.source==='pleo'?'import Pleo':'saisie manuelle'].filter(Boolean).join(' · ');
 function preparerLignes(brutes){return brutes.map(b=>{const ex=list('frais').find(f=>f.pleoRef===b.key);const cat=categorieDe(b.cp,b.mar);const sg=suggestion(cat,b.cp);
   const rid=ex?ex.ressourceId:ressourceDe(b.owner);const pp=ex?{pid:ex.projetId,via:'déjà importée'}:projetPour(rid,b.iso);
-  return Object.assign(b,{rid,pid:pp.pid,via:pp.via,mois:ex?(ex.mois||b.iso.slice(0,7)):(pp.mois||b.iso.slice(0,7)),cat:ex?ex.categorie:cat,d:ex?(ex.statut==='ecarte'?'ecarte':'valide'):sg.d,motif:ex?(ex.motif||''):(sg.motif||''),refac:ex?ex.refacturable!==false:true,aide:sg.aide,ex:ex?ex.id:''})})}
+  const dbl=ex?[]:fraisDoublons(rid,b.iso,b.mont,{pleoRef:b.key});
+  return Object.assign(b,{rid,pid:pp.pid,via:pp.via,mois:ex?(ex.mois||b.iso.slice(0,7)):(pp.mois||b.iso.slice(0,7)),cat:ex?ex.categorie:cat,d:ex?(ex.statut==='ecarte'?'ecarte':'valide'):dbl.length?'':sg.d,motif:ex?(ex.motif||''):dbl.length?'Doublon':(sg.motif||''),refac:ex?ex.refacturable!==false:true,aide:sg.aide,ex:ex?ex.id:'',doublon:dbl.map(libDoublon)})}).map((l,i,A)=>{if(l.ex)return l;
+    // doublons à l'intérieur du fichier importé
+    const autre=A.find((x,j)=>j<i&&!x.ex&&x.rid&&x.rid===l.rid&&x.iso===l.iso&&Math.abs(x.mont-l.mont)<0.011);if(autre){l.doublon=(l.doublon||[]).concat('même fichier : '+dateFr(autre.iso)+' · '+(autre.mar||autre.cp)+' · '+eur2(autre.mont));l.d='';l.motif='Doublon'}return l})}
 async function chargerFichierPleo(file){occupe('Lecture du fichier '+file.name+'…');try{const L=preparerLignes(await lirePleo(file));ui.pleo={fichier:file.name,lignes:L,f:{collab:'',cat:'',dec:'',proj:''}};location.hash='import-pleo';render()}catch(e){toast(e.message||'Import impossible.')}finally{libre()}}
 function analysePleo(items){const par=(k)=>{const o={};items.forEach(x=>{const kk=x[k]||'';o[kk]=o[kk]||{n:0,tot:0,valide:0,ecarte:0,trier:0};o[kk].n++;o[kk].tot+=x.mont;o[kk][x.d||'trier']+=x.mont});return o};return {collab:par('rid'),cat:par('cat'),proj:par('pid')}}
 function tableAnalyse(titre,o,lib){const ks=Object.keys(o).sort((a,b)=>o[b].tot-o[a].tot);
@@ -2082,7 +2090,7 @@ function vImportPleo(){
     const A=analysePleo(it);h+='<div class="grid2">'+tableAnalyse('Par collaborateur',A.collab,libCollab)+tableAnalyse('Par projet',A.proj,libProj)+'</div>'+tableAnalyse('Par catégorie',A.cat,k=>esc(k||'—'));
     return h;
   }
-  const L=P.lignes,F=P.f;const match=l=>(!F.collab||(F.collab==='?'?!l.rid:l.rid===F.collab))&&(!F.cat||l.cat===F.cat)&&(!F.dec||(F.dec==='trier'?!l.d:l.d===F.dec))&&(!F.proj||(F.proj==='?'?!l.pid:l.pid===F.proj));
+  const L=P.lignes,F=P.f;const match=l=>(!F.collab||(F.collab==='?'?!l.rid:l.rid===F.collab))&&(!F.cat||l.cat===F.cat)&&(!F.dec||(F.dec==='trier'?!l.d:F.dec==='doublon'?!!(l.doublon&&l.doublon.length):l.d===F.dec))&&(!F.proj||(F.proj==='?'?!l.pid:l.pid===F.proj));
   const vis=L.map((l,i)=>[l,i]).filter(([l])=>match(l));const tot=k=>L.filter(l=>k==='trier'?!l.d:l.d===k).reduce((s,l)=>s+l.mont,0);
   const dates=L.map(l=>l.iso).sort();const inconnus=[...new Set(L.filter(l=>!l.rid).map(l=>l.owner))];const sansProj=L.filter(l=>l.rid&&!l.pid).length;const nouveaux=L.filter(l=>!l.ex).length;
   h+='<div class="card-h"><span class="small muted"><b>'+esc(P.fichier)+'</b> · '+L.length+' dépenses du '+dateFr(dates[0])+' au '+dateFr(dates[dates.length-1])+' · '+nouveaux+' nouvelle'+(nouveaux>1?'s':'')+'</span><button class="btn g sm" data-act="pleoFermer">Fermer sans enregistrer</button></div>';
@@ -2095,13 +2103,13 @@ function vImportPleo(){
   h+='<section class="card"><div class="filters">'+
     '<label class="f">Collaborateur<select data-pf="collab"><option value="">Tous</option>'+(inconnus.length?'<option value="?"'+(F.collab==='?'?' selected':'')+'>Non reconnus</option>':'')+collabsF.filter(Boolean).map(id=>'<option value="'+id+'"'+(F.collab===id?' selected':'')+'>'+esc((byId('ressources',id)||{}).nom||'?')+'</option>').join('')+'</select></label>'+
     '<label class="f">Catégorie<select data-pf="cat"><option value="">Toutes</option>'+catsF.map(c=>'<option'+(F.cat===c?' selected':'')+'>'+esc(c)+'</option>').join('')+'</select></label>'+
-    '<label class="f">Décision<select data-pf="dec"><option value="">Toutes</option>'+[['trier','À trier'],['valide','Validées'],['ecarte','Écartées']].map(([k,t])=>'<option value="'+k+'"'+(F.dec===k?' selected':'')+'>'+t+'</option>').join('')+'</select></label>'+
+    '<label class="f">Décision<select data-pf="dec"><option value="">Toutes</option>'+[['trier','À trier'],['doublon','Doublons probables'],['valide','Validées'],['ecarte','Écartées']].map(([k,t])=>'<option value="'+k+'"'+(F.dec===k?' selected':'')+'>'+t+'</option>').join('')+'</select></label>'+
     '<label class="f">Projet<select data-pf="proj"><option value="">Tous</option><option value="?"'+(F.proj==='?'?' selected':'')+'>Sans projet</option>'+ps.map(p=>'<option value="'+p.id+'"'+(F.proj===p.id?' selected':'')+'>'+esc(p.client+' · '+p.nom)+'</option>').join('')+'</select></label>'+
     '<span class="sp"></span><span class="small muted">'+vis.length+' ligne'+(vis.length>1?'s':'')+' affichée'+(vis.length>1?'s':'')+'</span>'+
     '<select data-pmp="1" aria-label="Projet à affecter" style="max-width:190px"><option value="">Affecter le projet…</option>'+ps.map(p=>'<option value="'+p.id+'">'+esc(p.client+' · '+p.nom)+'</option>').join('')+'</select><button class="btn o sm" data-act="pleoMasseProjet">Affecter aux lignes affichées</button>'+
     '<button class="btn o sm" data-act="pleoMasse" data-v="valide">Valider les lignes affichées</button><button class="btn o sm" data-act="pleoMasse" data-v="ecarte">Écarter les lignes affichées</button><button class="btn g sm" data-act="pleoMasse" data-v="">Remettre à trier</button></div>';
   h+='<div class="scroll"><table class="tbl" style="font-size:13px"><thead><tr><th>Date</th><th>Collaborateur</th><th>Marchand</th><th>Catégorie</th><th class="n">Montant</th><th>Décision</th><th>Motif / refacturable</th><th>Projet</th></tr></thead><tbody>'+
-    vis.map(([l,i])=>'<tr data-pi="'+i+'"'+(l.d==='ecarte'?' style="opacity:.65"':'')+'><td class="small" style="white-space:nowrap">'+dateFr(l.iso)+(l.ex?'<br><span class="pill">déjà importée</span>':'')+'</td>'+
+    vis.map(([l,i])=>'<tr data-pi="'+i+'"'+(l.d==='ecarte'?' style="opacity:.65"':'')+'><td class="small" style="white-space:nowrap">'+dateFr(l.iso)+(l.ex?'<br><span class="pill">déjà importée</span>':'')+(l.doublon&&l.doublon.length?'<br><span class="pill bad" style="background:#FDECEA;color:var(--bad)" title="'+esc('Doublon probable avec : '+l.doublon.join(' | '))+'">Doublon ?</span><div class="small" style="color:var(--bad);max-width:220px;white-space:normal">'+esc(l.doublon.join(' | '))+'</div>':'')+'</td>'+
       '<td><select data-pk="rid" aria-label="Collaborateur" style="max-width:170px'+(l.rid?'':';border-color:var(--bad)')+'"><option value="">'+esc(l.owner||'—')+' ?</option>'+rs.map(r=>'<option value="'+r.id+'"'+(r.id===l.rid?' selected':'')+'>'+esc(r.nom)+'</option>').join('')+'</select>'+(l.rid&&cleOwner(l.owner)!==cleOwner((byId('ressources',l.rid)||{}).nom)?'<div class="small muted">Pleo : '+esc(l.owner)+'</div>':'')+'</td>'+
       '<td><b>'+esc(estIdTech(l.mar)?(l.cp||'—'):l.mar)+'</b><div class="small muted">'+esc(l.cp)+'</div>'+(l.fichiers&&l.fichiers.length?'<button type="button" class="pill ok" data-act="pleoVoir" title="Voir le justificatif" style="margin-top:3px;border:0;cursor:pointer;font:inherit;font-size:12px;font-weight:700">📎 Voir '+(l.fichiers.length>1?'les '+l.fichiers.length+' justificatifs':'le justificatif')+'</button>':'<span class="pill" style="margin-top:3px">sans justificatif</span>')+'</td>'+
       '<td><select data-pk="cat" aria-label="Catégorie" style="max-width:150px">'+CAT_FRAIS.map(c=>'<option'+(c===l.cat?' selected':'')+'>'+esc(c)+'</option>').join('')+'</select></td>'+
@@ -2273,6 +2281,8 @@ function formFrais(f){
     if(o.parJour){o.prixJour=num(E.prixJour.value);o.joursAuto=E.joursAuto.checked;o.typesJours=typesF().slice();o.jours=num(E.jours.value);o.montant=Math.round(o.prixJour*o.jours*100)/100;
       if(!o.prixJour){document.getElementById('frmErr').textContent='Indiquez le prix par jour.';E.prixJour.focus();return}}
     else{o.prixJour='';o.jours='';o.joursAuto=true;o.montant=E.montant.value===''?'':num(E.montant.value);if(o.montant===''){document.getElementById('frmErr').textContent='« Montant TTC » est obligatoire.';E.montant.focus();return}}
+    {const dbl=fraisDoublons(o.ressourceId,o.date,o.montant,f?{id:f.id,pleoRef:f.pleoRef}:null);const cle=dbl.map(x=>x.id).join(',');
+      if(dbl.length&&dlg._dblOk!==cle){dlg._dblOk=cle;document.getElementById('frmErr').innerHTML='<b>Doublon probable</b> : une dépense identique existe déjà (même collaborateur, même date, même montant) :<br>'+dbl.map(x=>'• '+esc(libDoublon(x))).join('<br>')+'<br>Cliquez de nouveau sur « Enregistrer » pour l\'enregistrer quand même.';const bo=document.querySelector('#dlgBody [data-dlg=ok]');if(bo)bo.textContent='Enregistrer quand même';return}}
     if(o.dejaFacture||o.statut==='ecarte')o.refacturable=false;const mois=E.moisRat&&/^\d{4}-\d{2}$/.test(E.moisRat.value)?E.moisRat.value:(o.date||m).slice(0,7);const pidN=E.projetId&&E.projetId.value?E.projetId.value:pid;
     const id=f?f.id:uid('f');const nouveaux=[...E.pjFichiers.files];
     const trop=nouveaux.find(x=>x.size>10485760);if(trop){document.getElementById('frmErr').textContent='« '+trop.name+' » dépasse 10 Mo.';return}
@@ -2285,7 +2295,7 @@ function formFrais(f){
     var ok=await save('frais',id,Object.assign({projetId:pid},f||{},o,{mois,projetId:pidN}));}finally{libre()}
     if(ok){const aSuppr=retires.filter(p=>p.startsWith('manuel/'));if(aSuppr.length)sb.storage.from(BUCKET_J).remove(aSuppr).catch(()=>{});
       toast('Dépense enregistrée'+(f&&pidN!==f.projetId?' et déplacée sur '+libPS(byId('projets',pidN)||{})+' ('+moisLabel(mois)+')':'')+(nouveaux.length?' · '+nouveaux.length+' pièce(s) jointe(s)':''));dlg.close()}};
-  dlg._del=f?()=>{dlg.close();del('frais',f.id)}:null;
+  dlg._del=f?()=>{dlg.close();del('frais',f.id)}:null;dlg._dblOk=null;
   dlg.showModal();E.date.focus();
 }
 
@@ -2431,10 +2441,10 @@ document.addEventListener('click',async e=>{
       toast(val?'Mois validé : '+cs.length+' ressource'+(cs.length>1?'s':''):'Saisie rouverte');render();break}
     case'reintegrer':{const f=byId('frais',id);if(f){await save('frais',id,Object.assign({},f,{statut:'valide',motif:'',refacturable:true}));toast('Frais réintégré')}break}
     case'pleoDec':{const tr=b.closest('tr[data-pi]');const l=ui.pleo.lignes[+tr.dataset.pi];l.d=b.dataset.v;if(l.d==='ecarte'&&!l.motif)l.motif=l.aide||'';render();break}
-    case'pleoMasse':{const P=ui.pleo,F=P.f;const match=l=>(!F.collab||(F.collab==='?'?!l.rid:l.rid===F.collab))&&(!F.cat||l.cat===F.cat)&&(!F.dec||(F.dec==='trier'?!l.d:l.d===F.dec))&&(!F.proj||(F.proj==='?'?!l.pid:l.pid===F.proj));
+    case'pleoMasse':{const P=ui.pleo,F=P.f;const match=l=>(!F.collab||(F.collab==='?'?!l.rid:l.rid===F.collab))&&(!F.cat||l.cat===F.cat)&&(!F.dec||(F.dec==='trier'?!l.d:F.dec==='doublon'?!!(l.doublon&&l.doublon.length):l.d===F.dec))&&(!F.proj||(F.proj==='?'?!l.pid:l.pid===F.proj));
       let n=0;P.lignes.filter(match).forEach(l=>{l.d=b.dataset.v;if(l.d==='ecarte'&&!l.motif)l.motif=l.aide||'';n++});toast(n+' ligne'+(n>1?'s':'')+' mise'+(n>1?'s':'')+' à jour');render();break}
     case'pleoMasseProjet':{const P=ui.pleo,F=P.f;const v=(document.querySelector('[data-pmp]')||{}).value;if(!v){toast('Choisissez d\'abord un projet.');break}
-      const match=l=>(!F.collab||(F.collab==='?'?!l.rid:l.rid===F.collab))&&(!F.cat||l.cat===F.cat)&&(!F.dec||(F.dec==='trier'?!l.d:l.d===F.dec))&&(!F.proj||(F.proj==='?'?!l.pid:l.pid===F.proj));
+      const match=l=>(!F.collab||(F.collab==='?'?!l.rid:l.rid===F.collab))&&(!F.cat||l.cat===F.cat)&&(!F.dec||(F.dec==='trier'?!l.d:F.dec==='doublon'?!!(l.doublon&&l.doublon.length):l.d===F.dec))&&(!F.proj||(F.proj==='?'?!l.pid:l.pid===F.proj));
       let n=0;P.lignes.filter(match).forEach(l=>{l.pid=v;l.via='manuel';l.mois=l.iso.slice(0,7);n++});toast(n+' ligne'+(n>1?'s':'')+' affectée'+(n>1?'s':''));render();break}
     case'pleoSave':await enregistrerPleo();break;
     case'afFiltre':if(ui.af){const t=b.dataset.t,st=b.dataset.s;if(ui.af.f.type===t&&ui.af.f.statut===st){ui.af.f.type='';ui.af.f.statut=''}else{ui.af.f.type=t;ui.af.f.statut=st}render()}break;
