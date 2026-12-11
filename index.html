@@ -484,7 +484,7 @@ async function loadAll(){
     S.droits={};if(!MODE_DEV){const {data:dr,error:e2}=await sb.from('mecalux_droits').select('role,rubrique,autorise');if(e2)throw e2;(dr||[]).forEach(d=>{S.droits[d.role+'|'+d.rubrique]=d.autorise})}
     const cfg=(cfgs||[]).find(c=>c.id==='regles');
     S.regles=cfg&&cfg.data?Object.assign(clone(DEFAULT_REGLES),cfg.data):clone(DEFAULT_REGLES);
-    S.moisCfg={};(cfgs||[]).forEach(c=>{if(/^mois_/.test(c.id))S.moisCfg[c.id.slice(5)]=c.data||{};if(c.id==='pleo_alias')S.pleoAlias=c.data||{};if(c.id==='agenda_alias')S.agendaAlias=c.data||{};if(c.id==='analyse_attrib')S.analyseAttrib=c.data||{}});
+    S.moisCfg={};(cfgs||[]).forEach(c=>{if(/^mois_/.test(c.id))S.moisCfg[c.id.slice(5)]=c.data||{};if(c.id==='pleo_alias')S.pleoAlias=c.data||{};if(c.id==='agenda_alias')S.agendaAlias=c.data||{};if(c.id==='analyse_attrib')S.analyseAttrib=c.data||{};if(c.id==='passif_suivi')S.passifSuivi=c.data||{}});
     if(!MODE_DEV)await chargerDeverr().catch(()=>{});
     dbState='ok';
   }catch(e){console.error(e);dbState='erreur';authMsg=(e&&e.message)||''}
@@ -499,7 +499,7 @@ function subscribe(){
     if(t==='droits'){S.droits=S.droits||{};const d=p.eventType==='DELETE'?p.old:p.new;if(d&&d.role){if(p.eventType==='DELETE')delete S.droits[d.role+'|'+d.rubrique];else S.droits[d.role+'|'+d.rubrique]=d.autorise}scheduleRender();return}
     if(t==='config'){if(p.new&&p.new.id==='regles'&&p.new.data){S.regles=Object.assign(clone(DEFAULT_REGLES),p.new.data);scheduleRender()}
       else if(p.new&&/^mois_/.test(p.new.id||'')){S.moisCfg[p.new.id.slice(5)]=p.new.data||{};scheduleRender()}
-      else if(p.new&&p.new.id==='pleo_alias'){S.pleoAlias=p.new.data||{}}else if(p.new&&p.new.id==='agenda_alias'){S.agendaAlias=p.new.data||{}}else if(p.new&&p.new.id==='analyse_attrib'){S.analyseAttrib=p.new.data||{}}return}
+      else if(p.new&&p.new.id==='pleo_alias'){S.pleoAlias=p.new.data||{}}else if(p.new&&p.new.id==='agenda_alias'){S.agendaAlias=p.new.data||{}}else if(p.new&&p.new.id==='analyse_attrib'){S.analyseAttrib=p.new.data||{}}else if(p.new&&p.new.id==='passif_suivi'){S.passifSuivi=p.new.data||{};render()}return}
     if(!S[t])return;
     if(p.eventType==='DELETE'){if(p.old&&p.old.id)delete S[t][p.old.id]}
     else if(p.new&&p.new.id){S[t][p.new.id]=fromRow(p.new)}
@@ -547,7 +547,7 @@ function verrouDroit(role,k){if(role==='admin')return true;if(k==='acces'||k==='
   if(k==='perdiem'&&role!=='superuser')return false;if((k==='import-pleo'||k==='analyse-frais'||k==='passif')&&role==='mecalux')return false;
   if(k==='tableau-de-bord')return true;return null}
 function droit(role,k){const v=verrouDroit(role,k);if(v!==null)return v;const d=(S.droits||{})[role+'|'+k];return d===undefined?true:!!d}
-function rubriqueDe(k){return k.startsWith('projet-')?'projets':k.startsWith('prefacture-')?'prefactures':k==='import-agenda'?'saisie':k}
+function rubriqueDe(k){return k==='suivi-passif'?'passif':k.startsWith('projet-')?'projets':k.startsWith('prefacture-')?'prefactures':k==='import-agenda'?'saisie':k}
 function routeAutorisee(k){if(MODE_DEV)return true;return droit(monRole,rubriqueDe(k))}
 const ROUTES=[
   ['tableau-de-bord','Tableau de bord','dash'],
@@ -562,6 +562,7 @@ const ROUTES=[
   ['regles','Règles de frais','regles'],
   ['analyse-frais','Analyse des frais','rest'],
   ['passif','Passif','rest'],
+  ['suivi-passif','Suivi du passif','pf'],
   ['perdiem','Per diem','calc'],
   ['marges','Marges','rest'],
   ['acces','Accès','acces']
@@ -586,7 +587,7 @@ function render(){
   try{
     if(r.startsWith('projet-'))html=vProjet(r.slice(7));
     else if(r.startsWith('prefacture-'))html=vPrefacture(r.slice(11));
-    else html=({'tableau-de-bord':vDash,projets:vProjets,ressources:vRessources,planning:vPlanning,calculateur:vCalc,saisie:vSaisie,'import-pleo':vImportPleo,prefactures:vPrefactures,marges:vMarges,restitutions:vRestitutions,'analyse-frais':vAnalyseFrais,passif:vPassif,perdiem:vPerdiem,'import-agenda':vImportAgenda,regles:vRegles,acces:vAcces}[r]||vDash)();
+    else html=({'tableau-de-bord':vDash,projets:vProjets,ressources:vRessources,planning:vPlanning,calculateur:vCalc,saisie:vSaisie,'import-pleo':vImportPleo,prefactures:vPrefactures,marges:vMarges,restitutions:vRestitutions,'analyse-frais':vAnalyseFrais,passif:vPassif,'suivi-passif':vSuiviPassif,perdiem:vPerdiem,'import-agenda':vImportAgenda,regles:vRegles,acces:vAcces}[r]||vDash)();
   }catch(e){console.error(e);html='<div class="card">Erreur d\'affichage : '+esc(e.message)+'</div>'}
   if(dbState==='login'){location.replace('connexion.html');return}
   if(dbState==='config'){m.innerHTML='<section class="card"><h1>Configuration manquante</h1><p style="margin:0">La configuration Supabase du site (assets/js/config.js) est introuvable.</p></section>';return}
@@ -1172,7 +1173,7 @@ function vPrefactures(){
   const m=ui.pfMois;
   let h=head('Préparation de la facturation','Préfactures');
   if(m==='passif'&&peutPleo&&!(ui.af&&ui.af.pret)){if(!(ui.af&&ui.af.charge)&&sb&&dbState==='ok')afCharger();if(!(ui.af&&ui.af.err))return h+'<div class="empty">Chargement du passif…</div>'}
-  h+='<div class="filters"><label class="f">Mois<input type="month" data-ui="pfMois" value="'+(m==='passif'?'':m)+'"></label><div class="row" style="align-self:end"><button class="btn '+(m==='passif'?'p':'o')+'" data-act="pfPassif" title="Préfactures de Zakia sans bon de commande et frais oubliés, jusqu\'au 30/09/2026, regroupés par projet">Passif</button></div>'+(m==='passif'?'<div class="note i small" style="flex:1 1 320px">Passif au 30/09/2026 : lignes des préfactures de Zakia sans bon de commande et frais non refacturés de l\'Analyse des frais, regroupés par projet. Les projets se choisissent dans les pages Passif et Analyse des frais ; une préfacture validée fige ses lignes.</div>':'')+'<div class="note i small" style="flex:1 1 320px'+(m==='passif'?';display:none':'')+'">Une préfacture par projet et par mois. Chaque préfacture est validée par Harington ou par Mecalux (ou remise en brouillon). Quand toutes sont validées, un seul envoi du mois avec « Envoyer à… » : elles sont alors figées. Ensuite : bon de commande puis facture. Aucun e-mail automatique.</div></div>';
+  h+='<div class="filters"><label class="f">Mois<input type="month" data-ui="pfMois" value="'+(m==='passif'?'':m)+'"></label><div class="row" style="align-self:end"><button class="btn '+(m==='passif'?'p':'o')+'" data-act="pfPassif" title="Préfactures de Zakia sans bon de commande et frais oubliés, jusqu\'au 30/09/2026, regroupés par projet">Passif</button>'+(m==='passif'?'<a class="btn o" href="#suivi-passif">Suivi ligne par ligne</a>':'')+'</div>'+(m==='passif'?'<div class="note i small" style="flex:1 1 320px">Passif au 30/09/2026 : lignes des préfactures de Zakia sans bon de commande et frais non refacturés de l\'Analyse des frais, regroupés par projet. Les projets se choisissent dans les pages Passif et Analyse des frais ; une préfacture validée fige ses lignes.</div>':'')+'<div class="note i small" style="flex:1 1 320px'+(m==='passif'?';display:none':'')+'">Une préfacture par projet et par mois. Chaque préfacture est validée par Harington ou par Mecalux (ou remise en brouillon). Quand toutes sont validées, un seul envoi du mois avec « Envoyer à… » : elles sont alors figées. Ensuite : bon de commande puis facture. Aucun e-mail automatique.</div></div>';
   const rows=list('projets').map(p=>{const L=pfLines(p.id,m);const pf=pfOf(p.id,m);const tot=pf&&pf.lignes?pf.lignes.reduce((x,l)=>x+num(l.montant),0):L.reduce((x,l)=>x+l.montant,0);return{p,L,pf,tot}}).filter(x=>x.L.length||x.pf);
   const total=rows.reduce((x,r)=>x+r.tot,0);
   h+='<section class="kpis">'+kpi('Préfactures du mois',rows.length,'projets avec de l\'activité')+kpi('Montant HT',eur(total),'prestations + frais refacturés')+kpi('À valider',rows.filter(r=>!r.pf||r.pf.statut==='Brouillon').length,'brouillons')+kpi('Validées',rows.filter(r=>r.pf&&r.pf.statut==='Validée').length,'prêtes à envoyer')+kpi('Envoyées',rows.filter(r=>r.pf&&['Envoyée à Mecalux','BDC reçu','Facturée'].includes(r.pf.statut)).length,'figées · BDC / facture')+'</section>';
@@ -1744,6 +1745,66 @@ function psSuggestion(l,MS){const jd=s=>new Date(s+'T12:00')/864e5;const [d0,d1]
 const psCollabAttr=()=>((S.analyseAttrib||{}).passifCollab)||{};
 function psLignes(){const A=psAttr(),C=psCollabAttr();const MS=afMissions(afCalcul());return ui.af.passif.map(l=>{const sug0=psSuggestion(l,MS);const col=C[l.id]||l.collab;const x=Object.assign({},l,{collab:col,collab0:l.collab});
   const man=A[l.id];const sug=man?'':(col===l.collab?sug0:psSuggestion(x,MS));return Object.assign(x,{projet:man||sug,auto:!man&&!!sug,libre:!sug0})})}
+/* ---------- Suivi du passif, ligne par ligne : ce que Mecalux a commandé (BDC) et ce qui a été facturé ---------- */
+const SP_ST={fact:['Facturée','ok'],part:['Partielle','warn'],sans:['Sans BDC','bad'],abandon:['Abandonnée','']};
+function spLignes(){const D=S.passifSuivi||{},A=D.alloc||{},Dec=D.decisions||{},B=D.bdcs||{};const out=[];
+  list('prefactures').filter(p=>p.mois==='passif').forEach(pf=>{const p=byId('projets',pf.projetId)||{};(pf.lignes||[]).forEach((l,i)=>{const k=pf.id+'#'+i;const al=A[k]||[];const cmd=al.reduce((x,a)=>x+num(a.montant),0);const m=num(l.montant);const reste=Math.round((m-cmd)*100)/100;const dec=(Dec[k]||{});
+    const st=reste<=0.005?'fact':dec.d==='abandon'?'abandon':cmd>0?'part':'sans';
+    out.push({k,pf,p,pid:pf.projetId,projet:(p.client||'')+(p.nom?' · '+p.nom:''),ref:((l.libelle||'').match(/XF-\d{4}-\d+/)||[''])[0],lib:(l.libelle||'').replace(/\s*·\s*réf\.\s*XF-\d{4}-\d+/,''),collab:(l.collab&&l.collab.nom)||'',type:l.type,m,al,cmd,reste:Math.max(0,reste),st,dec,mx:[...new Set(al.map(a=>(B[a.bdc]||{}).projet).filter(Boolean))].join(', ')})})});return out}
+function vSuiviPassif(){let h=head('Préfactures','Suivi du passif · ligne par ligne',(peutPleo?'<button class="btn o" data-act="spBdc">Ajouter un BDC et sa facture…</button>':'')+'<button class="btn o" data-act="spXlsx">Export Excel</button>');
+  const L=spLignes();if(!L.length)return h+'<div class="empty">Aucune préfacture « Passif » enregistrée.</div>';
+  const D=S.passifSuivi||{},B=D.bdcs||{},F=D.factures||{},H=D.hors||[];const sum=(a,f)=>a.reduce((x,l)=>x+f(l),0);
+  const tot=sum(L,l=>l.m),cmd=sum(L,l=>l.cmd),part=L.filter(l=>l.st==='part'),sans=L.filter(l=>l.st==='sans'),ab=L.filter(l=>l.st==='abandon'),hors=sum(H,x=>num(x.montant));
+  h+='<div class="note i small" style="margin:0 0 12px">Chaque ligne des préfactures « Passif » est rapprochée des bons de commande reçus de Mecalux, par le numéro de préfacture (XF-…). <b>Facturée</b> : Mecalux a commandé tout le montant et la facture est émise. <b>Partielle</b> : Mecalux n\'a commandé qu\'une partie, l\'écart reste à réclamer ou à abandonner. <b>Sans BDC</b> : rien de commandé pour l\'instant. Mecalux rattache parfois une ligne à un autre projet que le nôtre : il est indiqué dans la colonne « Commandé ».</div>';
+  h+='<section class="kpis">'+kpi('Passif total',eur2(tot),L.length+' lignes · '+new Set(L.map(l=>l.pid)).size+' préfacture'+(new Set(L.map(l=>l.pid)).size>1?'s':''))+kpi('Commandé et facturé',eur2(cmd),L.filter(l=>l.cmd>0).length+' lignes · '+Object.keys(B).length+' BDC')+
+    '<div class="kpi" style="border-color:var(--warn)"><span class="l">Écarts sur lignes partielles</span><span class="v" style="color:var(--warn)">'+eur2(sum(part,l=>l.reste))+'</span><span class="s">'+part.length+' ligne'+(part.length>1?'s':'')+' · à réclamer ou abandonner</span></div>'+
+    '<div class="kpi" style="border-color:var(--bad)"><span class="l">Sans BDC</span><span class="v" style="color:var(--bad)">'+eur2(sum(sans,l=>l.reste))+'</span><span class="s">'+sans.length+' ligne'+(sans.length>1?'s':'')+'</span></div>'+
+    kpi('Reste à facturer',eur2(sum(part.concat(sans),l=>l.reste)),(ab.length?eur2(sum(ab,l=>l.reste))+' abandonnés · ':'')+(hors?eur2(hors)+' facturés hors passif':''))+'</section>';
+  // par projet
+  const G={};L.forEach(l=>{const g=G[l.pid]=G[l.pid]||{nom:l.projet,m:0,cmd:0,part:0,sans:0,ab:0};g.m+=l.m;g.cmd+=l.cmd;if(l.st==='part')g.part+=l.reste;if(l.st==='sans')g.sans+=l.reste;if(l.st==='abandon')g.ab+=l.reste});
+  const Gs=Object.entries(G).sort((a,b)=>(b[1].part+b[1].sans)-(a[1].part+a[1].sans));const P=ui.sp=ui.sp||{st:'',pid:''};
+  h+='<section class="card"><h2 style="margin:0 0 8px">Par préfacture (projet)</h2><div class="scroll"><table class="tbl"><thead><tr><th>Projet</th><th class="n">Passif HT</th><th class="n">Commandé et facturé</th><th class="n">Écarts (partielles)</th><th class="n">Sans BDC</th><th class="n">Reste à facturer</th><th style="min-width:140px">Avancement</th></tr></thead><tbody>'+
+    Gs.map(([pid,g])=>{const pc=g.m?Math.round(g.cmd/g.m*100):0;return '<tr><td><button class="lnk" data-act="spFiltre" data-v="'+esc(pid)+'"><b>'+esc(g.nom)+'</b></button></td><td class="n">'+eur2(g.m)+'</td><td class="n">'+(g.cmd?eur2(g.cmd):'<span class="muted">—</span>')+'</td><td class="n"'+(g.part?' style="color:var(--warn);font-weight:700"':'')+'>'+(g.part?eur2(g.part):'<span class="muted">—</span>')+'</td><td class="n"'+(g.sans?' style="color:var(--bad);font-weight:700"':'')+'>'+(g.sans?eur2(g.sans):'<span class="muted">—</span>')+'</td><td class="n" style="font-weight:800">'+eur2(g.part+g.sans)+'</td><td><div style="background:var(--line);border-radius:6px;height:8px;overflow:hidden" title="'+pc+' % commandé"><div style="width:'+pc+'%;height:8px;background:var(--ok)"></div></div><span class="small muted">'+pc+' % commandé</span></td></tr>'}).join('')+
+    '<tr style="font-weight:800"><td>Total</td><td class="n">'+eur2(tot)+'</td><td class="n">'+eur2(cmd)+'</td><td class="n">'+eur2(sum(part,l=>l.reste))+'</td><td class="n">'+eur2(sum(sans,l=>l.reste))+'</td><td class="n">'+eur2(sum(part.concat(sans),l=>l.reste))+'</td><td></td></tr></tbody></table></div></section>';
+  // lignes
+  const V=L.filter(l=>(!P.st||l.st===P.st)&&(!P.pid||l.pid===P.pid)).sort((a,b)=>a.projet.localeCompare(b.projet)||(['part','sans','fact','abandon'].indexOf(a.st)-['part','sans','fact','abandon'].indexOf(b.st))||b.m-a.m);
+  h+='<section class="card"><h2 style="margin:0 0 8px">Lignes</h2><div class="filters"><label class="f">Statut<select data-sp="st"><option value="">Tous</option>'+Object.entries(SP_ST).map(([k,v])=>'<option value="'+k+'"'+(P.st===k?' selected':'')+'>'+v[0]+' ('+L.filter(l=>l.st===k).length+')</option>').join('')+'</select></label><label class="f">Projet<select data-sp="pid"><option value="">Tous</option>'+Gs.map(([pid,g])=>'<option value="'+esc(pid)+'"'+(P.pid===pid?' selected':'')+'>'+esc(g.nom)+'</option>').join('')+'</select></label><div class="row" style="align-self:end"><span class="small muted">'+V.length+' ligne'+(V.length>1?'s':'')+' · '+eur2(sum(V,l=>l.m))+' au passif · '+eur2(sum(V,l=>l.cmd))+' commandés</span></div></div>'+
+    '<div class="scroll" style="max-height:700px"><table class="tbl"><thead><tr><th>Projet (passif)</th><th>Préfacture Zakia</th><th>Consultant</th><th>Désignation</th><th class="n">Passif HT</th><th>Commandé par Mecalux</th><th class="n">Reste</th><th>Statut</th>'+(peutPleo?'<th></th>':'')+'</tr></thead><tbody>'+
+    V.map(l=>{const st=SP_ST[l.st];return '<tr><td class="small">'+esc(l.projet)+'</td><td class="small" style="white-space:nowrap">'+(l.ref?esc(l.ref.replace(/^XF-/,'')):'<span class="muted">Frais oubliés</span>')+'</td><td class="small">'+esc(l.collab)+'</td><td class="small" style="max-width:320px">'+esc(l.lib)+(l.dec.note?'<div class="small muted">'+esc(l.dec.note)+'</div>':'')+'</td><td class="n">'+eur2(l.m)+'</td>'+
+      '<td class="small">'+(l.al.length?l.al.map(a=>'<div><b>'+eur2(num(a.montant))+'</b> · BDC '+esc(a.bdc)+((B[a.bdc]||{}).projet?' ('+esc(B[a.bdc].projet)+')':'')+(a.facture?' · facture <b>'+esc(a.facture)+'</b>':' · <span style="color:var(--warn)">à facturer</span>')+(a.note?'<div class="muted">'+esc(a.note)+'</div>':'')+'</div>').join(''):'<span class="muted">—</span>')+'</td>'+
+      '<td class="n" style="font-weight:700'+(l.st==='part'?';color:var(--warn)':l.st==='sans'?';color:var(--bad)':'')+'">'+(l.reste>0.005?eur2(l.reste):'<span class="muted">—</span>')+'</td><td><span class="pill '+st[1]+'">'+st[0]+'</span>'+(l.st==='part'&&l.dec.d==='reclamer'?'<div class="small" style="color:var(--warn)">à réclamer</div>':'')+'</td>'+
+      (peutPleo?'<td><button class="btn g sm" data-act="spLigne" data-k="'+esc(l.k)+'">Modifier</button></td>':'')+'</tr>'}).join('')+'</tbody></table></div></section>';
+  // BDC et factures
+  const fk=Object.keys(F).sort();
+  h+='<section class="card"><h2 style="margin:0 0 8px">Bons de commande reçus et factures émises</h2><div class="scroll"><table class="tbl"><thead><tr><th>BDC Mecalux</th><th>Projet Mecalux</th><th>Objet</th><th>Facture</th><th class="n">Facturé HT</th><th class="n">dont passif</th></tr></thead><tbody>'+
+    fk.map(f=>{const x=F[f],b=B[x.bdc]||{};const dont=L.reduce((s,l)=>s+l.al.filter(a=>a.facture===f).reduce((y,a)=>y+num(a.montant),0),0);return '<tr><td><b>'+esc(x.bdc)+'</b>'+(b.date?'<div class="small muted">'+dateFr(b.date)+'</div>':'')+'</td><td>'+esc(b.projet||'')+'</td><td class="small">'+esc(b.libelle||'')+'</td><td><b>'+esc(f)+'</b>'+(x.date?'<div class="small muted">'+dateFr(x.date)+'</div>':'')+'</td><td class="n">'+eur2(num(x.ht))+'</td><td class="n">'+(Math.abs(dont-num(x.ht))<0.01?eur2(dont):'<span style="color:var(--warn)" title="Une partie de la facture ne vient pas du passif">'+eur2(dont)+'</span>')+'</td></tr>'}).join('')+
+    '<tr style="font-weight:800"><td colspan="4">Total</td><td class="n">'+eur2(fk.reduce((s,f)=>s+num(F[f].ht),0))+'</td><td class="n">'+eur2(cmd)+'</td></tr></tbody></table></div>'+
+    (H.length?'<p class="small" style="margin:10px 0 0"><b>Facturé hors passif</b> : '+H.map(x=>esc(x.facture)+' · '+eur2(num(x.montant))+' · '+esc(x.libelle||'')+(x.ref?' ('+esc(x.ref)+')':'')).join(' ; ')+'</p>':'')+'</section>';
+  return h}
+async function spSauver(D,msg){D=Object.assign({},D);S.passifSuivi=D;render();const {error}=await sb.from(TBL('config')).upsert({id:'passif_suivi',data:D,maj_le:new Date().toISOString()});if(error)handleErr(error);else toast(msg||'Enregistré')}
+function spLigneDlg(k){const l=spLignes().find(x=>x.k===k);if(!l)return;const D=S.passifSuivi||{},B=D.bdcs||{},F=D.factures||{};const a=l.al[0]||{};
+  document.getElementById('dlgBody').innerHTML='<h2>Ligne du passif</h2><p class="small muted" style="margin:0 0 10px">'+esc(l.projet)+' · '+esc(l.ref||'frais oubliés')+' · '+esc(l.collab)+'<br>'+esc(l.lib)+' · <b>'+eur2(l.m)+'</b></p>'+
+    '<div class="grid2"><label class="f">BDC Mecalux<select id="spB"><option value="">— aucun —</option>'+Object.keys(B).sort().map(b=>'<option'+(a.bdc===b?' selected':'')+'>'+esc(b)+'</option>').join('')+'</select></label><label class="f">Facture<select id="spF"><option value="">— pas encore facturée —</option>'+Object.keys(F).sort().map(f=>'<option'+(a.facture===f?' selected':'')+'>'+esc(f)+'</option>').join('')+'</select></label>'+
+    '<label class="f">Montant commandé (HT)<input id="spM" inputmode="decimal" value="'+(a.montant!=null?String(a.montant).replace('.',','):'')+'" placeholder="'+String(l.m).replace('.',',')+'"></label><label class="f">Si écart : décision<select id="spD"><option value="">À décider</option><option value="reclamer"'+(l.dec.d==='reclamer'?' selected':'')+'>À réclamer à Mecalux</option><option value="abandon"'+(l.dec.d==='abandon'?' selected':'')+'>Abandonner l\'écart</option></select></label></div>'+
+    '<label class="f">Commentaire<input id="spN" value="'+esc(a.note||l.dec.note||'')+'" placeholder="Ex. Mecalux le rattache à Rouxel, 15 jours au lieu de 22"></label>'+
+    (l.al.length>1?'<p class="small muted">Cette ligne a '+l.al.length+' rapprochements : seul le premier est modifiable ici.</p>':'')+'<p class="small muted">Un nouveau BDC ou une nouvelle facture s\'ajoutent d\'abord avec « Ajouter un BDC et sa facture ».</p>'+
+    '<div class="row"><span class="sp"></span><button class="btn o" data-dlg="close">Annuler</button><button class="btn p" id="spGo">Enregistrer</button></div>';
+  dlg.showModal();
+  document.getElementById('spGo').onclick=()=>{const bdc=document.getElementById('spB').value,fac=document.getElementById('spF').value,mt=num(document.getElementById('spM').value),d=document.getElementById('spD').value,note=document.getElementById('spN').value.trim();
+    if(bdc&&!(mt>0)){toast('Indiquez le montant commandé.');return}if(mt>l.m+0.005){toast('Le montant commandé dépasse la ligne du passif.');return}
+    const N=JSON.parse(JSON.stringify(S.passifSuivi||{}));N.alloc=N.alloc||{};N.decisions=N.decisions||{};const reste=l.al.slice(1);
+    if(bdc)N.alloc[k]=[Object.assign({bdc,montant:Math.round(mt*100)/100},fac?{facture:fac}:{},note?{note}:{})].concat(reste);else if(reste.length)N.alloc[k]=reste;else delete N.alloc[k];
+    if(d||(!bdc&&note))N.decisions[k]=Object.assign({},d?{d}:{},!bdc&&note?{note}:{});else delete N.decisions[k];dlg.close();spSauver(N,'Ligne mise à jour')}}
+function spBdcDlg(){document.getElementById('dlgBody').innerHTML='<h2>Ajouter un BDC et sa facture</h2><div class="grid2"><label class="f">N° BDC Mecalux<input id="sbB" placeholder="2140088…"></label><label class="f">Projet Mecalux<input id="sbP" placeholder="Rouxel, Limagrain…"></label><label class="f">Date du BDC<input type="date" id="sbD"></label><label class="f">Objet<input id="sbO" placeholder="Régularisation frais…"></label><label class="f">N° facture (si émise)<input id="sbF" placeholder="HT26…"></label><label class="f">Montant facturé HT<input id="sbM" inputmode="decimal"></label></div>'+
+  '<p class="small muted">Ensuite, rattachez le BDC aux lignes concernées avec « Modifier » sur chaque ligne.</p><div class="row"><span class="sp"></span><button class="btn o" data-dlg="close">Annuler</button><button class="btn p" id="sbGo">Ajouter</button></div>';dlg.showModal();
+  document.getElementById('sbGo').onclick=()=>{const v=id=>document.getElementById(id).value.trim();const b=v('sbB'),f=v('sbF');if(!b){toast('Indiquez le numéro du BDC.');return}
+    const N=JSON.parse(JSON.stringify(S.passifSuivi||{}));N.bdcs=N.bdcs||{};N.factures=N.factures||{};N.bdcs[b]=Object.assign({},N.bdcs[b]||{},{projet:v('sbP'),date:v('sbD'),libelle:v('sbO')});if(f)N.factures[f]={bdc:b,date:new Date().toISOString().slice(0,10),ht:num(v('sbM'))};dlg.close();spSauver(N,'BDC ajouté')}}
+async function spExport(){let EX;try{if(!window.ExcelJS)await chargerScript('https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js');EX=window.ExcelJS}catch(e){toast('Export indisponible');return}
+  const wb=new EX.Workbook();const ws=wb.addWorksheet('Suivi du passif');const B=(S.passifSuivi||{}).bdcs||{};
+  ws.columns=[{header:'Projet (passif)',width:26},{header:'Préfacture Zakia',width:20},{header:'Consultant',width:22},{header:'Désignation',width:60},{header:'Passif HT',width:13},{header:'Commandé HT',width:13},{header:'BDC',width:13},{header:'Projet Mecalux',width:14},{header:'Facture',width:12},{header:'Reste HT',width:13},{header:'Statut',width:12},{header:'Décision',width:16},{header:'Commentaire',width:50}];
+  spLignes().forEach(l=>ws.addRow([l.projet,l.ref,l.collab,l.lib,l.m,l.cmd,l.al.map(a=>a.bdc).join(', '),l.mx,l.al.map(a=>a.facture||'').filter(Boolean).join(', '),l.reste,SP_ST[l.st][0],l.dec.d==='reclamer'?'À réclamer':l.dec.d==='abandon'?'Abandonnée':'',l.al.map(a=>a.note||'').concat(l.dec.note||'').filter(Boolean).join(' ; ')]));
+  ws.getRow(1).font={bold:true};[5,6,10].forEach(c=>ws.getColumn(c).numFmt='#,##0.00 €');ws.views=[{state:'frozen',ySplit:1}];ws.autoFilter={from:'A1',to:'M1'};
+  const buf=await wb.xlsx.writeBuffer();const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([buf]));a.download='Suivi_passif_Mecalux_'+new Date().toISOString().slice(0,10)+'.xlsx';a.click()}
 function vPassif(){let h=head('Analyse','Passif · préfactures sans bon de commande',ui.af&&ui.af.pret?'<button class="btn o" data-act="psPdf">Générer les préfactures (par projet)</button>'+(peutPleo?'<button class="btn p" data-act="psEnv">Envoyer les préfactures…</button>':'')+'<button class="btn o" data-act="psXlsx">Export Excel</button>':'');
   if(!ui.af||!ui.af.charge){if(sb&&dbState==='ok')afCharger();return h+'<div class="empty">Chargement…</div>'}
   if(ui.af.err)return h+'<div class="empty">Données illisibles : '+esc(ui.af.err)+'</div>';
@@ -2464,6 +2525,10 @@ document.addEventListener('click',async e=>{
     case'psXlsx':await psExport();break;
     case'psFiltre':ui.ps=ui.ps||{f:'',collab:''};ui.ps.f=ui.ps.f===b.dataset.v?'':b.dataset.v;render();break;
     case'psValiderAuto':{const m={};psLignes().filter(l=>l.auto).forEach(l=>m[l.id]=l.projet);await psAttribuer(m);break}
+    case'spLigne':spLigneDlg(b.dataset.k);break;
+    case'spBdc':spBdcDlg();break;
+    case'spXlsx':spExport();break;
+    case'spFiltre':ui.sp=ui.sp||{};ui.sp.pid=ui.sp.pid===b.dataset.v?'':b.dataset.v;render();break;
     case'pfPassif':ui.pfMois=ui.pfMois==='passif'?new Date().toISOString().slice(0,7):'passif';render();break;
     case'afXlsx':await afExport();break;
     case'pdValider':{const rid=ui.pdRes,m=ui.pdMois;const c=calculPerdiem(rid,m);
@@ -2612,6 +2677,7 @@ document.addEventListener('change',async e=>{
   if(t.dataset.pscollab){await psAttribuerCollab(t.dataset.pscollab,t.value);return}
   if(t.dataset.psproj){await psAttribuer({[t.dataset.psproj]:t.value});return}
   if(t.dataset.ps){ui.ps=ui.ps||{f:'',collab:''};ui.ps[t.dataset.ps]=t.value;render();return}
+  if(t.dataset.sp){ui.sp=ui.sp||{};ui.sp[t.dataset.sp]=t.value;render();return}
   if(t.dataset.afproj){await afAttribProjet(t.dataset.afproj,t.value);return}
   if(t.dataset.af&&ui.af){ui.af.f[t.dataset.af]=t.value;render();return}
   if(t.dataset.restvis){ui.restVisibles=t.checked;render();return}
