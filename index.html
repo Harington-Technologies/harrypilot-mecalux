@@ -547,7 +547,7 @@ function verrouDroit(role,k){if(role==='admin')return true;if(k==='acces'||k==='
   if(k==='perdiem'&&role!=='superuser')return false;if((k==='import-pleo'||k==='analyse-frais'||k==='passif')&&role==='mecalux')return false;
   if(k==='tableau-de-bord')return true;return null}
 function droit(role,k){const v=verrouDroit(role,k);if(v!==null)return v;const d=(S.droits||{})[role+'|'+k];return d===undefined?true:!!d}
-function rubriqueDe(k){return k==='suivi-passif'?'passif':k.startsWith('projet-')?'projets':k.startsWith('prefacture-')?'prefactures':k==='import-agenda'?'saisie':k}
+function rubriqueDe(k){return k.startsWith('projet-')?'projets':k.startsWith('prefacture-')?'prefactures':k==='import-agenda'?'saisie':k}
 function routeAutorisee(k){if(MODE_DEV)return true;return droit(monRole,rubriqueDe(k))}
 const ROUTES=[
   ['tableau-de-bord','Tableau de bord','dash'],
