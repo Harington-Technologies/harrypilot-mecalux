@@ -264,7 +264,10 @@ const ICON={
 function ic(k,s){return '<svg width="'+(s||20)+'" height="'+(s||20)+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+ICON[k]+'</svg>'}
 
 /* ---------- calculs métier ---------- */
-function tjmFor(pid,rid,phase){const a=list('affectations').find(x=>x.projetId===pid&&x.ressourceId===rid&&x.phase===phase)||list('affectations').find(x=>x.projetId===pid&&x.ressourceId===rid);if(a&&num(a.tjm))return num(a.tjm);const r=byId('ressources',rid);return r?num(r.tjmVente):0}
+// TJM de vente d'une ressource à une date : tjm_vente avant le premier changement, puis le dernier tarif daté en vigueur
+const tarifsRes=r=>(Array.isArray(r&&r.tarifs)?r.tarifs:[]).filter(t=>t&&t.debut&&num(t.tjm)>0).slice().sort((a,b)=>a.debut<b.debut?-1:1);
+function tjmRes(rid,iso){const r=typeof rid==='object'?rid:byId('ressources',rid);if(!r)return 0;let v=num(r.tjmVente);const d=iso||today();tarifsRes(r).forEach(t=>{if(t.debut<=d)v=num(t.tjm)});return v}
+function tjmFor(pid,rid,phase,iso){const a=list('affectations').find(x=>x.projetId===pid&&x.ressourceId===rid&&x.phase===phase)||list('affectations').find(x=>x.projetId===pid&&x.ressourceId===rid);if(a&&num(a.tjm))return num(a.tjm);return tjmRes(rid,iso)}
 function phaseOf(p,d){d=d||today();if(p.cloture)return'termine';if(p.devDebut&&d<p.devDebut)return'avenir';if(p.devFin&&d<=p.devFin)return'dev';if(p.mesDebut&&d<p.mesDebut)return'inter';if(p.mesFin&&d<=p.mesFin)return'mes';if(p.mesFin&&d>p.mesFin)return'retard';return'avenir'}
 const PHASE_LBL={avenir:['À venir',''],dev:['Développement','dev'],inter:['Avant mise en service','warn'],mes:['Mise en service','mes'],retard:['Dépassement','bad'],termine:['Terminé','ok']};
 function phasePill(p){const k=phaseOf(p);return '<span class="pill '+PHASE_LBL[k][1]+'">'+PHASE_LBL[k][0]+'</span>'}
@@ -274,7 +277,7 @@ function projStats(pid){
   const fr=list('frais').filter(f=>f.projetId===pid&&fraisCompte(f));
   const est=list('estimations').filter(e=>e.projetId===pid);
   const joursPrev=aff.reduce((s,a)=>s+num(a.joursPrevus),0);
-  const montPrev=aff.reduce((s,a)=>s+num(a.joursPrevus)*(num(a.tjm)||num((byId('ressources',a.ressourceId)||{}).tjmVente)),0);
+  const montPrev=aff.reduce((s,a)=>s+num(a.joursPrevus)*(num(a.tjm)||tjmRes(a.ressourceId)),0);
   const fraisPrev=est.reduce((s,e)=>s+num(e.totalFrais),0);
   const joursReal=tmp.reduce((s,t)=>s+num(t.jours),0);
   const couples=[...new Set(tmp.map(t=>t.ressourceId+'|'+t.mois).concat(list('calendrier').filter(c=>c.projetId===pid).map(c=>c.ressourceId+'|'+c.mois)))];
@@ -289,15 +292,16 @@ function projStats(pid){
 function prestationLignes(pid,rid,mois){const out=[];const R=S.regles;const kS=num(R.majSamedi||150)/100,kD=num(R.majDimFerie||200)/100;
   const c=list('calendrier').find(x=>x.projetId===pid&&x.ressourceId===rid&&x.mois===mois&&x.jours&&Object.keys(x.jours).length);
   const lib=ph=>ph==='mes'?'Mise en service sur site':ph==='pil'?'Pilotage':ph==='pmo'?'PMO':ph==='hyp'?'Hypercare':ph==='form'?'Formation Mecalux':ph==='formh'?'Formation Harington':'Développement';
-  if(c){const info={};joursMois(mois).forEach(j=>info[j.iso]=j);const b={dev:{n:0,sam:0,dim:0},mes:{n:0,sam:0,dim:0},pil:{n:0,sam:0,dim:0},pmo:{n:0,sam:0,dim:0},hyp:{n:0,sam:0,dim:0},form:{n:0,sam:0,dim:0},formh:{n:0,sam:0,dim:0}};
+  if(c){const info={};joursMois(mois).forEach(j=>info[j.iso]=j);const PH=['dev','mes','pil','pmo','hyp','form','formh'];const b={};
     // formation Harington : toujours une journée simple, même le samedi, le dimanche ou un jour férié
-    entJ(c.jours).forEach(([iso,v])=>{const x=pj(v),j=info[iso];if(x&&x.t==='devfr')x.t='dev';if(!x||!j||!b[x.t])return;b[x.t][x.t==='formh'?'n':j.ferie||j.w===0?'dim':j.w===6?'sam':'n']+=x.q});
-    ['dev','mes','pil','pmo','hyp','form','formh'].forEach(ph=>{const tj=tjmFor(pid,rid,ph==='formh'?'form':ph),q=b[ph];
-      if(q.n)out.push({type:'prestation',libelle:lib(ph),qte:q.n,unite:'j',pu:tj,montant:q.n*tj});
-      if(q.sam)out.push({type:'prestation',libelle:lib(ph)+' · samedi ('+nf(kS*100)+' %)',qte:q.sam,unite:'j',pu:tj*kS,montant:q.sam*tj*kS});
-      if(q.dim)out.push({type:'prestation',libelle:lib(ph)+' · dimanche et jours fériés ('+nf(kD*100)+' %)',qte:q.dim,unite:'j',pu:tj*kD,montant:q.dim*tj*kD})});
+    entJ(c.jours).forEach(([iso,v])=>{const x=pj(v),j=info[iso];if(x&&x.t==='devfr')x.t='dev';if(!x||!j||!PH.includes(x.t))return;const tj=tjmFor(pid,rid,x.t==='formh'?'form':x.t,iso);const k=x.t+'|'+tj;const q=b[k]=b[k]||{ph:x.t,tj,n:0,sam:0,dim:0};q[x.t==='formh'?'n':j.ferie||j.w===0?'dim':j.w===6?'sam':'n']+=x.q});
+    const plusieurs={};Object.values(b).forEach(q=>plusieurs[q.ph]=(plusieurs[q.ph]||0)+1);
+    Object.values(b).sort((x,y)=>PH.indexOf(x.ph)-PH.indexOf(y.ph)||x.tj-y.tj).forEach(q=>{const tj=q.tj,L=lib(q.ph)+(plusieurs[q.ph]>1?' · TJM '+eur(tj):'');
+      if(q.n)out.push({type:'prestation',libelle:L,qte:q.n,unite:'j',pu:tj,montant:q.n*tj});
+      if(q.sam)out.push({type:'prestation',libelle:L+' · samedi ('+nf(kS*100)+' %)',qte:q.sam,unite:'j',pu:tj*kS,montant:q.sam*tj*kS});
+      if(q.dim)out.push({type:'prestation',libelle:L+' · dimanche et jours fériés ('+nf(kD*100)+' %)',qte:q.dim,unite:'j',pu:tj*kD,montant:q.dim*tj*kD})});
     return out}
-  list('temps').filter(t=>t.projetId===pid&&t.ressourceId===rid&&t.mois===mois&&num(t.jours)>0).sort((a,b)=>a.phase>b.phase?1:-1).forEach(t=>{const tj=tjmFor(pid,rid,t.phase);out.push({type:'prestation',libelle:lib(t.phase),qte:num(t.jours),unite:'j',pu:tj,montant:num(t.jours)*tj})});
+  list('temps').filter(t=>t.projetId===pid&&t.ressourceId===rid&&t.mois===mois&&num(t.jours)>0).sort((a,b)=>a.phase>b.phase?1:-1).forEach(t=>{const tj=tjmFor(pid,rid,t.phase,mois+'-01');out.push({type:'prestation',libelle:lib(t.phase),qte:num(t.jours),unite:'j',pu:tj,montant:num(t.jours)*tj})});
   return out}
 /* préfacture « passif » : lignes des préfactures de Zakia sans BDC + frais oubliés, rattachées au projet */
 function passifLines(pid){if(!ui.af||!ui.af.pret){if(peutPleo&&sb&&dbState==='ok'&&!(ui.af&&ui.af.charge))afCharger();return []}
@@ -403,7 +407,7 @@ function calcFrais(c){
   lines.forEach(l=>l.v=R2(l.v));
   const totalFrais=lines.reduce((s,l)=>s+l.v,0);
   const forfaits=lines.filter(l=>l.t==='forfait').reduce((s,l)=>s+l.v,0);
-  const tjm=num(c.tjm)||(c.ressourceId?num((byId('ressources',c.ressourceId)||{}).tjmVente):0);
+  const tjm=num(c.tjm)||(c.ressourceId?tjmRes(c.ressourceId):0);
   const presta=jours*tjm;
   const trajetJ=R.trajetFacture&&cas!=='journee'?nbAR*num(R.trajetCoef):0;
   const trajet=trajetJ*tjm;
@@ -413,7 +417,7 @@ function calcFrais(c){
 
 /* ---------- persistance : Supabase ---------- */
 const TABLES={
-  ressources:['id','code','nom','pays','actif','date_fin','role','ville','profil','tjm_vente','tjm_cout','email','maj_le'],
+  ressources:['id','code','nom','pays','actif','date_fin','role','ville','profil','tjm_vente','tjm_cout','email','tarifs','maj_le'],
   projets:['id','client','nom','site','distance_km','ref_mecalux','dev_debut','dev_fin','mes_debut','mes_fin','budget_montant','cloture','visible_mecalux','notes','cp_mecalux_prenom','cp_mecalux_nom','cp_mecalux_email','cp_harington_id','mode','forfait_montant','forfait_jours','maj_le'],
   affectations:['id','projet_id','ressource_id','phase','jours_prevus','tjm','maj_le'],
   temps:['id','projet_id','ressource_id','mois','phase','jours','maj_le'],
@@ -671,7 +675,7 @@ function lundiSemaine(sem){const [a,w]=sem.split('-W').map(Number);const p=new D
 function libSemaine(sem){const l=lundiSemaine(sem);const d=new Date(l+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+6);return 'Semaine '+Number(sem.split('-W')[1])+' · du '+dateFr(l).replace(/ \d{4}$/,'')+' au '+dateFr(d.toISOString().slice(0,10))}
 const estForfait=p=>p&&p.mode==='forfait';
 const estCpMecalux=p=>!!(p&&p.cpMecaluxEmail&&moiEmail()===String(p.cpMecaluxEmail).toLowerCase());
-function tjmAlea(pid,rid){return tjmFor(pid,rid,'mes')||tjmFor(pid,rid,'dev')||num((byId('ressources',rid)||{}).tjmVente)}
+function tjmAlea(pid,rid){return tjmFor(pid,rid,'mes')||tjmFor(pid,rid,'dev')||tjmRes(rid)}
 function fraisPeriode(pid,rids,d1,d2){return list('frais').filter(f=>f.projetId===pid&&rids.includes(f.ressourceId)&&fraisCompte(f)&&f.date&&f.date>=d1&&f.date<=d2).reduce((x,f)=>x+num(f.montant),0)}
 function bilanForfait(pid){const A=list('aleas').filter(a=>a.projetId===pid),C=list('cr').filter(c=>c.projetId===pid);const v=L=>L.filter(x=>x.statut==='valide');
   const jc=list('calendrier').filter(c=>c.projetId===pid).reduce((x,c)=>x+valsJ(c.jours||{}).reduce((y,v)=>{const j=pj(v);return y+(j&&TYPES_J[j.t]&&!TYPES_J[j.t].nonTravaille?j.q:0)},0),0);
@@ -842,7 +846,7 @@ function vRessources(){
   const roles=[...new Set(rs.map(r=>r.role).filter(Boolean))].sort();
   h+='<section class="card">'+(rs.length?'<div class="card-h"><span class="small muted" id="tblRes-compte">'+rs.length+' ressources</span><button class="btn g sm" data-act="razFiltres" data-t="tblRes">Effacer les filtres</button></div><div class="scroll"><table class="tbl filtrable" id="tblRes"><thead><tr><th>Code</th><th>Nom</th><th>Type de profil</th><th class="n">TJM vente</th><th>Fin de mission</th><th>Statut</th><th></th></tr>'+
     filtreLigne('tblRes',[{t:'texte',l:'Code'},{t:'texte',l:'Nom'},{t:'liste',l:'Type de profil',o:roles},{t:'texte',l:'TJM',ph:'ex. >400'},{t:'texte',l:'Fin de mission'},{t:'liste',l:'Statut',o:['Actif','Inactif']},null])+'</thead><tbody>'+rs.map(r=>{
-    return '<tr'+(estActif(r)?'':' style="opacity:.6"')+'><td><span class="pill">'+esc(r.code||'—')+'</span></td><td style="font-weight:700">'+esc(r.nom)+'</td><td>'+esc(r.role||'')+'</td><td class="n">'+eur(r.tjmVente)+'</td><td class="small">'+(r.dateFin?dateFr(r.dateFin):'—')+'</td><td>'+(estActif(r)?'<span class="pill ok">Actif</span>':'<span class="pill">Inactif</span>')+'</td><td class="n"><button class="btn g sm" data-act="editRes" data-id="'+r.id+'">Modifier</button></td></tr>'}).join('')+'</tbody></table></div>':'<div class="empty">Aucune ressource. Ajoutez les consultants qui interviennent chez Mecalux.</div>')+'</section>';
+    return '<tr'+(estActif(r)?'':' style="opacity:.6"')+'><td><span class="pill">'+esc(r.code||'—')+'</span></td><td style="font-weight:700">'+esc(r.nom)+'</td><td>'+esc(r.role||'')+'</td><td class="n">'+eur(tjmRes(r))+(()=>{const T=tarifsRes(r),d=today(),f=T.find(t=>t.debut>d);return f?'<div class="small" style="color:var(--plum)">'+eur(num(f.tjm))+' dès le '+dateFr(f.debut)+'</div>':T.length?'<div class="small muted">depuis le '+dateFr(T.filter(t=>t.debut<=d).pop().debut)+'</div>':''})()+'</td><td class="small">'+(r.dateFin?dateFr(r.dateFin):'—')+'</td><td>'+(estActif(r)?'<span class="pill ok">Actif</span>':'<span class="pill">Inactif</span>')+'</td><td class="n" style="white-space:nowrap"><button class="btn g sm" data-act="tarifsRes" data-id="'+r.id+'">Tarifs</button><button class="btn g sm" data-act="editRes" data-id="'+r.id+'">Modifier</button></td></tr>'}).join('')+'</tbody></table></div>':'<div class="empty">Aucune ressource. Ajoutez les consultants qui interviennent chez Mecalux.</div>')+'</section>';
   return h;
 }
 
@@ -2271,7 +2275,7 @@ const PROFILS_RES=['Tech lead','Automaticien CDS','Automaticien FR'];
 function formRes(r){
   openForm(r?'Modifier la ressource':'Nouvelle ressource',[
     {k:'nom',l:'Nom',req:true},{k:'code',l:'Trigramme',ph:'SBO'},{k:'role',l:'Type de profil',type:'select',req:true,opts:[['','Choisir…'],...PROFILS_RES.map(x=>[x,x]),...(r&&r.role&&!PROFILS_RES.includes(r.role)?[[r.role,r.role+' (ancien)']]:[])]},
-    {k:'tjmVente',l:'TJM de vente (€ HT)',type:'number',req:true},
+    {k:'tjmVente',l:(r&&tarifsRes(r).length?'TJM de vente initial, avant le premier changement (€ HT)':'TJM de vente (€ HT)'),type:'number',req:true},
     {k:'tjmCout',l:'Coût journalier (€, facultatif)',type:'number'},{k:'email',l:'E-mail',type:'email'},
     {k:'dateFin',l:'Fin de mission ou date de départ',type:'date'},
     {k:'actif',l:'Actif (décocher si le collaborateur est parti ; il devient aussi inactif après la date de fin)',type:'check',def:true}
@@ -2279,6 +2283,24 @@ function formRes(r){
   r?'<button class="btn d sm" type="button" data-dlg="del">Supprimer</button>':'');
   dlg._del=r?()=>{if(list('affectations').some(a=>a.ressourceId===r.id)){document.getElementById('frmErr').textContent='Cette ressource est affectée à des projets : retirez d\'abord ses affectations.';return}dlg.close();del('ressources',r.id)}:null;
 }
+// Changements de tarif datés d'une ressource
+function tarifsDlg(rid){const r=byId('ressources',rid);if(!r)return;const T=tarifsRes(r);const d=today();
+  const cur=tjmRes(r);
+  document.getElementById('dlgBody').innerHTML='<h2>Tarifs · '+esc(r.nom)+'</h2><p class="small muted" style="margin:0 0 10px">Le TJM de vente change à partir de la date indiquée : les jours saisis avant gardent l\'ancien tarif, les jours à partir de cette date prennent le nouveau, y compris dans un mois à cheval. Un TJM fixé sur une affectation de projet reste prioritaire.</p>'+
+    '<table class="tbl"><thead><tr><th>À partir du</th><th class="n">TJM de vente HT</th><th>Commentaire</th><th></th></tr></thead><tbody>'+
+    '<tr><td class="muted">Tarif initial</td><td class="n">'+eur(num(r.tjmVente))+'</td><td class="small muted">'+esc(r.role||'')+'</td><td>'+(!T.length||T[0].debut>d?'<span class="pill ok">en vigueur</span>':'')+'</td></tr>'+
+    T.map((t,i)=>{const enV=t.debut<=d&&(!T[i+1]||T[i+1].debut>d);return '<tr><td>'+dateFr(t.debut)+'</td><td class="n" style="font-weight:700">'+eur(num(t.tjm))+'</td><td class="small">'+esc(t.note||'')+'</td><td style="white-space:nowrap">'+(enV?'<span class="pill ok">en vigueur</span> ':t.debut>d?'<span class="pill warn">à venir</span> ':'')+(peutPleo?'<button class="btn g sm" data-tdel="'+i+'">Retirer</button>':'')+'</td></tr>'}).join('')+'</tbody></table>'+
+    (peutPleo?'<h3 style="margin:16px 0 6px">Nouveau tarif</h3><div class="grid2"><label class="f">À partir du<input type="date" id="tDeb" value="'+d+'"></label><label class="f">TJM de vente (€ HT)<input type="number" min="0" step="1" id="tTjm" value="'+cur+'"></label></div><label class="f">Commentaire<input id="tNote" placeholder="Ex. passage en CDI France"></label><div id="tErr" class="small" style="color:var(--bad)"></div>':'')+
+    '<div class="row"><span class="sp"></span><button class="btn o" data-dlg="close">Fermer</button>'+(peutPleo?'<button class="btn p" id="tGo">Ajouter ce tarif</button>':'')+'</div>';
+  dlg.showModal();
+  const sauver=async L=>{const ok=await save('ressources',r.id,Object.assign({},r,{tarifs:L}));if(ok){toast('Tarifs enregistrés');tarifsDlg(rid)}};
+  document.querySelectorAll('#dlgBody [data-tdel]').forEach(b=>b.onclick=()=>{const L=T.filter((_,i)=>i!==+b.dataset.tdel);sauver(L)});
+  const go=document.getElementById('tGo');if(go)go.onclick=()=>{const deb=document.getElementById('tDeb').value,tj=num(document.getElementById('tTjm').value),note=document.getElementById('tNote').value.trim();const E=document.getElementById('tErr');
+    if(!deb){E.textContent='Indiquez la date de début.';return}if(!(tj>0)){E.textContent='Indiquez un TJM positif.';return}
+    const L=T.filter(t=>t.debut!==deb).concat([Object.assign({debut:deb,tjm:tj},note?{note}:{})]).sort((a,b)=>a.debut<b.debut?-1:1);
+    const pf=list('prefactures').filter(p=>p.mois>=deb.slice(0,7)&&p.statut!=='Brouillon'&&list('affectations').some(a=>a.projetId===p.projetId&&a.ressourceId===rid));
+    if(pf.length){confirmBox('Des préfactures déjà validées ou envoyées existent à partir de '+moisLabel(deb.slice(0,7))+' pour des projets de '+r.nom+' : elles ne seront pas recalculées. Enregistrer ce tarif ?',()=>sauver(L));return}
+    sauver(L)}}
 function formAff(pid,a){
   if(!list('ressources').length){toast('Ajoutez d\'abord une ressource.');location.hash='ressources';return}
   const p=byId('projets',pid);
@@ -2600,6 +2622,7 @@ document.addEventListener('click',async e=>{
       visionneuse(esc((byId('ressources',l.rid)||{}).nom||l.owner||'')+' · '+dateFr(l.iso)+' · '+esc(estIdTech(l.mar)?(l.cp||''):l.mar)+' · '+eur2(l.mont),docs,()=>docs.forEach(d=>URL.revokeObjectURL(d.url)));break}
     case'razFiltres':ui.filtres[b.dataset.t]={};render();break;
     case'newRes':formRes();break;
+    case'tarifsRes':tarifsDlg(id);break;
     case'editRes':formRes(byId('ressources',id));break;
     case'newAff':formAff(id);break;
     case'editAff':{const x=byId('affectations',id);formAff(x.projetId,x);break}
