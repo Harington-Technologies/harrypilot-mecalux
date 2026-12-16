@@ -2037,8 +2037,8 @@ function libre(){occupeN=Math.max(0,occupeN-1);if(occupeN)return;const o=documen
 window.addEventListener('beforeunload',e=>{if(occupeN){e.preventDefault();e.returnValue=''}});
 document.addEventListener('keydown',e=>{if(occupeN){e.preventDefault();e.stopPropagation()}},true);
 dlg.addEventListener('cancel',e=>{if(occupeN)e.preventDefault()});
-function confirmBox(msg,onYes){
-  document.getElementById('dlgBody').innerHTML='<h2>Confirmer</h2><p style="margin:0">'+esc(msg)+'</p><div class="row"><span class="sp"></span><button class="btn o" data-dlg="close">Annuler</button><button class="btn d" id="cfYes">Supprimer</button></div>';
+function confirmBox(msg,onYes,lbl){
+  document.getElementById('dlgBody').innerHTML='<h2>Confirmer</h2><p style="margin:0">'+esc(msg)+'</p><div class="row"><span class="sp"></span><button class="btn o" data-dlg="close">Annuler</button><button class="btn '+(lbl?'p':'d')+'" id="cfYes">'+esc(lbl||'Supprimer')+'</button></div>';
   dlg.showModal();document.getElementById('cfYes').onclick=async()=>{dlg.close();await onYes()};
 }
 /* ---------- import Pleo (toute l'équipe, ventilation automatique) ---------- */
@@ -2298,8 +2298,8 @@ function tarifsDlg(rid){const r=byId('ressources',rid);if(!r)return;const T=tari
   const go=document.getElementById('tGo');if(go)go.onclick=()=>{const deb=document.getElementById('tDeb').value,tj=num(document.getElementById('tTjm').value),note=document.getElementById('tNote').value.trim();const E=document.getElementById('tErr');
     if(!deb){E.textContent='Indiquez la date de début.';return}if(!(tj>0)){E.textContent='Indiquez un TJM positif.';return}
     const L=T.filter(t=>t.debut!==deb).concat([Object.assign({debut:deb,tjm:tj},note?{note}:{})]).sort((a,b)=>a.debut<b.debut?-1:1);
-    const pf=list('prefactures').filter(p=>p.mois>=deb.slice(0,7)&&p.statut!=='Brouillon'&&list('affectations').some(a=>a.projetId===p.projetId&&a.ressourceId===rid));
-    if(pf.length){confirmBox('Des préfactures déjà validées ou envoyées existent à partir de '+moisLabel(deb.slice(0,7))+' pour des projets de '+r.nom+' : elles ne seront pas recalculées. Enregistrer ce tarif ?',()=>sauver(L));return}
+    const pf=list('prefactures').filter(p=>/^\d{4}-\d{2}$/.test(p.mois||'')&&p.mois>=deb.slice(0,7)&&p.statut!=='Brouillon'&&list('affectations').some(a=>a.projetId===p.projetId&&a.ressourceId===rid));
+    if(pf.length){confirmBox('Des préfactures déjà validées ou envoyées existent à partir de '+moisLabel(deb.slice(0,7))+' pour des projets de '+r.nom+' : elles ne seront pas recalculées. Enregistrer ce tarif ?',()=>sauver(L),'Enregistrer');return}
     sauver(L)}}
 function formAff(pid,a){
   if(!list('ressources').length){toast('Ajoutez d\'abord une ressource.');location.hash='ressources';return}
