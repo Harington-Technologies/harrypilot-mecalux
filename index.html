@@ -1801,7 +1801,7 @@ function vSuiviPassif(){let h=head('Préfactures','Suivi du passif · ligne par 
       H.forEach(x=>{const b=B[x.bdc]||{};const pid=pidDe(b.projet);const o=pid?P[pid]:autres;o.hp+=num(x.montant);o.det.push('BDC '+x.bdc+(b.projet&&!pid?' ('+b.projet+')':''))});
       const rows=Object.values(P).filter(o=>o.brut>0.005||o.av||o.hp).map(o=>Object.assign(o,{net:o.brut-o.av-o.hp})).sort((x,y)=>y.net-x.net);
       const autresMx=[...new Set(H.map(x=>(B[x.bdc]||{}).projet).filter(n=>n&&!pidDe(n)))];
-      const c=(v,neg)=>v?(neg?'− ':'')+eur2(v):'';const ligne=(nom,o,st)=>'<tr'+(st?' style="'+st+'"':'')+'><td>'+nom+'</td><td class="n">'+c(o.brut)+'</td><td class="n">'+c(o.av,1)+'</td><td class="n">'+c(o.hp,1)+'</td><td class="n" style="font-weight:800'+(o.net<-0.005?';color:var(--ok)':'')+'">'+(o.net<-0.005?'− '+eur2(-o.net):eur2(o.net))+'</td><td class="n">'+(o.pid&&o.brut>0.005?'<button class="btn g sm" data-act="spBdc" data-pid="'+esc(o.pid)+'" title="Ajouter un BDC sur ce projet">+ BDC</button>':'')+'</td></tr>';
+      const c=(v,neg)=>v?(neg?'− ':'')+eur2(v):'';const ligne=(nom,o,st)=>'<tr'+(st?' style="'+st+'"':'')+'><td>'+nom+'</td><td class="n">'+c(o.brut)+'</td><td class="n">'+c(o.av,1)+'</td><td class="n">'+c(o.hp,1)+'</td><td class="n" style="font-weight:800'+(o.net<-0.005?';color:var(--ok)':'')+'">'+(o.net<-0.005?'− '+eur2(-o.net):eur2(o.net))+'</td><td class="n" style="white-space:nowrap">'+(o.pid?(o.brut>0.005?'<button class="btn g sm" data-act="spBdc" data-pid="'+esc(o.pid)+'" title="Ajouter un BDC sur ce projet">+ BDC</button>':'')+(peutPleo?'<button class="btn g sm" data-act="spFact" data-pid="'+esc(o.pid)+'" title="Saisir la facture d\'un BDC de ce projet">+ Facture</button>':''):'')+'</td></tr>';
       autres.net=-autres.av-autres.hp;
       h+='<section class="card"><div class="card-h"><h2 style="margin:0">Synthèse : ce qu\'il reste en passif, par projet</h2><div class="row"><button class="btn p sm" data-act="spBdc">+ Ajouter un BDC</button>'+(peutPleo?'<button class="btn o sm" data-act="spFact">Saisir une facture</button>':'')+'</div></div><p class="small muted" style="margin:0 0 10px">Compensation globale avec Mecalux : les avoirs et les BDC reçus hors passif sont déduits du reste à facturer du projet correspondant. Un montant négatif veut dire que Mecalux a commandé plus que ce qui reste au passif sur ce projet.</p><div class="scroll"><table class="tbl" style="max-width:900px"><thead><tr><th>Projet</th><th class="n">Reste brut</th><th class="n">Avoir</th><th class="n">BDC hors passif</th><th class="n">Net</th><th></th></tr></thead><tbody>'+
         rows.map(o=>ligne(esc(o.nom),o)).join('')+
@@ -1846,10 +1846,12 @@ function spBdcDlg(pid0){const L=spLignes().filter(l=>l.reste>0.005&&l.st!=='aban
     const reste=Math.round((m-ch.reduce((s,x)=>s+x.m,0))*100)/100;if(reste>0.005)N.hors.push({bdc:b,montant:reste,libelle:v('sbO')||'Part hors passif du BDC '+b});
     dlg.close();spSauver(N,'BDC '+b+' enregistré'+(ch.length?' sur '+ch.length+' ligne'+(ch.length>1?'s':''):' hors passif'))}}
 // Saisie d'une facture (Harington) sur un BDC déjà enregistré
-function spFactDlg(){const D=S.passifSuivi||{},B=D.bdcs||{},F=D.factures||{};const avecF=new Set(Object.values(F).map(x=>x.bdc));
+function spFactDlg(pid0){const D=S.passifSuivi||{},B=D.bdcs||{},F=D.factures||{};const avecF=new Set(Object.values(F).map(x=>x.bdc));
   const L=spLignes();const pour=b=>L.reduce((s,l)=>s+l.al.filter(a=>a.bdc===b&&!a.facture).reduce((y,a)=>y+num(a.montant),0),0)+(D.hors||[]).filter(x=>x.bdc===b&&!x.facture).reduce((s,x)=>s+num(x.montant),0);
-  const bs=Object.keys(B).filter(b=>pour(b)>0.005||!avecF.has(b)).sort();
-  if(!bs.length){toast('Tous les BDC enregistrés sont déjà facturés. Ajoutez d\'abord le BDC.');return}
+  const cli=pid0?String((byId('projets',pid0)||{}).client||'').toLowerCase():'';
+  const duProjet=b=>!pid0||L.some(l=>l.pid===pid0&&l.al.some(a=>a.bdc===b))||(cli&&String(B[b].projet||'').toLowerCase().startsWith(cli));
+  const bs=Object.keys(B).filter(b=>(pour(b)>0.005||!avecF.has(b))&&duProjet(b)).sort();
+  if(!bs.length){toast(pid0?'Aucun BDC à facturer sur ce projet : ajoutez d\'abord le BDC.':'Tous les BDC enregistrés sont déjà facturés. Ajoutez d\'abord le BDC.');return}
   document.getElementById('dlgBody').innerHTML='<h2>Saisir une facture</h2><label class="f">BDC Mecalux<select id="sfB">'+bs.map(b=>'<option value="'+esc(b)+'">'+esc(b)+' · '+esc(B[b].projet||'')+' · '+eur2(pour(b))+' à facturer</option>').join('')+'</select></label><div class="grid2"><label class="f">N° de facture<input id="sfF" placeholder="HT26…"></label><label class="f">Date de facture<input type="date" id="sfD" value="'+today()+'"></label><label class="f">Montant HT<input id="sfM" inputmode="decimal"></label></div><div id="sfErr" class="small" style="color:var(--bad)"></div><div class="row"><span class="sp"></span><button class="btn o" data-dlg="close">Annuler</button><button class="btn p" id="sfGo">Enregistrer la facture</button></div>';
   dlg.showModal();const sel=document.getElementById('sfB'),M=document.getElementById('sfM');const maj=()=>{M.value=String(Math.round(pour(sel.value)*100)/100).replace('.',',')};sel.onchange=maj;maj();
   document.getElementById('sfGo').onclick=()=>{const b=sel.value,f=document.getElementById('sfF').value.trim().replace(/\s+/g,''),E=document.getElementById('sfErr');if(!f){E.textContent='Indiquez le numéro de facture.';return}if(F[f]){E.textContent='Cette facture est déjà enregistrée.';return}const m=num(M.value);if(!(m>0)){E.textContent='Indiquez le montant HT.';return}
@@ -2602,7 +2604,7 @@ document.addEventListener('click',async e=>{
     case'psValiderAuto':{const m={};psLignes().filter(l=>l.auto).forEach(l=>m[l.id]=l.projet);await psAttribuer(m);break}
     case'spLigne':spLigneDlg(b.dataset.k);break;
     case'spBdc':spBdcDlg(b.dataset.pid||'');break;
-    case'spFact':spFactDlg();break;
+    case'spFact':spFactDlg(b.dataset.pid||'');break;
     case'spXlsx':spExport();break;
     case'spFiltre':ui.sp=ui.sp||{};ui.sp.pid=ui.sp.pid===b.dataset.v?'':b.dataset.v;render();break;
     case'pfPassif':ui.pfMois=ui.pfMois==='passif'?new Date().toISOString().slice(0,7):'passif';render();break;
