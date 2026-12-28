@@ -554,7 +554,7 @@ function verrouDroit(role,k){if(role==='admin')return true;if(k==='acces'||k==='
   if(k==='perdiem'&&role!=='superuser')return false;if((k==='import-pleo'||k==='analyse-frais'||k==='passif')&&role==='mecalux')return false;
   if(k==='tableau-de-bord')return true;return null}
 function droit(role,k){const v=verrouDroit(role,k);if(v!==null)return v;const d=(S.droits||{})[role+'|'+k];return d===undefined?true:!!d}
-function rubriqueDe(k){return k.startsWith('projet-')?'projets':k.startsWith('prefacture-')?'prefactures':k==='import-agenda'?'saisie':k}
+function rubriqueDe(k){return k==='facturation-tn'?'marges':k.startsWith('projet-')?'projets':k.startsWith('prefacture-')?'prefactures':k==='import-agenda'?'saisie':k}
 function routeAutorisee(k){if(MODE_DEV)return true;return droit(monRole,rubriqueDe(k))}
 const ROUTES=[
   ['tableau-de-bord','Tableau de bord','dash'],
@@ -572,6 +572,7 @@ const ROUTES=[
   ['suivi-passif','Suivi du passif','pf'],
   ['perdiem','Per diem','calc'],
   ['marges','Marges','rest'],
+  ['facturation-tn','Factures Move OS et indépendants','rest'],
   ['acces','Accès','acces']
 ];
 function route(){const h=(location.hash||'').slice(1);return h||'tableau-de-bord'}
@@ -594,7 +595,7 @@ function render(){
   try{
     if(r.startsWith('projet-'))html=vProjet(r.slice(7));
     else if(r.startsWith('prefacture-'))html=vPrefacture(r.slice(11));
-    else html=({'tableau-de-bord':vDash,projets:vProjets,ressources:vRessources,planning:vPlanning,calculateur:vCalc,saisie:vSaisie,'import-pleo':vImportPleo,prefactures:vPrefactures,marges:vMarges,restitutions:vRestitutions,'analyse-frais':vAnalyseFrais,passif:vPassif,'suivi-passif':vSuiviPassif,perdiem:vPerdiem,'import-agenda':vImportAgenda,regles:vRegles,acces:vAcces}[r]||vDash)();
+    else html=({'tableau-de-bord':vDash,projets:vProjets,ressources:vRessources,planning:vPlanning,calculateur:vCalc,saisie:vSaisie,'import-pleo':vImportPleo,prefactures:vPrefactures,marges:vMarges,restitutions:vRestitutions,'analyse-frais':vAnalyseFrais,passif:vPassif,'facturation-tn':vFactTn,'suivi-passif':vSuiviPassif,perdiem:vPerdiem,'import-agenda':vImportAgenda,regles:vRegles,acces:vAcces}[r]||vDash)();
   }catch(e){console.error(e);html='<div class="card">Erreur d\'affichage : '+esc(e.message)+'</div>'}
   if(dbState==='login'){location.replace('connexion.html');return}
   if(dbState==='config'){m.innerHTML='<section class="card"><h1>Configuration manquante</h1><p style="margin:0">La configuration Supabase du site (assets/js/config.js) est introuvable.</p></section>';return}
@@ -1553,6 +1554,55 @@ function marges(m){const R={};const res={};const manque=new Set();
     if(tj)Object.entries(pp).forEach(([pid,j])=>{pr(pid).pd+=num(v.montant)*num(j)/tj});const r=res[v.ressourceId];if(r)r.pd+=num(v.montant)});
   Object.values(R).forEach(x=>{x.marge=x.fact-x.cout-x.frais-x.pd});
   return{projets:Object.values(R).filter(x=>x.fact||x.cout||x.frais||x.pd).sort((a,b)=>b.fact-a.fact),res:Object.values(res).sort((a,b)=>b.jours-a.jours),manque:[...manque]}}
+/* ---------- Préfactures Move OS (par projet) et factures des indépendants ----------
+   Move OS : jours d'activité au tarif Move OS, R&D au coût salarial, congés non facturés.
+   Indépendants : tous les jours d'activité et de R&D à leur coût journalier, congés non facturés. */
+function ftCalc(m){const C=ui.couts||{};const move={},indep={},rdM={},conges={},manque=new Set();
+  list('calendrier').filter(c=>c.mois===m&&c.jours).forEach(c=>{const k=C[c.ressourceId];if(!k||!k.facturation)return;const fin=k.facturation_fin||'';const rid=c.ressourceId;
+    entJ(c.jours).forEach(([iso,v])=>{if(fin&&iso>fin)return;const x=pj(v);if(!x||!TYPES_J[x.t])return;
+      if(x.t==='conge'){conges[rid]=(conges[rid]||0)+x.q;return}
+      if(k.facturation==='move'){if(x.t==='rd'){const o=rdM[rid]=rdM[rid]||{j:0};o.j+=x.q}else{const pid=c.projetId===HORS?'':c.projetId;const o=(move[pid]=move[pid]||{})[rid]=(move[pid]||{})[rid]||{j:0};o.j+=x.q}}
+      else{const pid=x.t==='rd'?'RD':(c.projetId===HORS?'':c.projetId);const o=(indep[rid]=indep[rid]||{})[pid]=(indep[rid]||{})[pid]||{j:0};o.j+=x.q}})});
+  const pxMove=rid=>{const v=achatMove(rid);if(v==null)manque.add(rid);return v||0},pxSal=rid=>{const v=coutJour(rid);if(v==null)manque.add(rid);return v||0};
+  const proj=Object.entries(move).map(([pid,o])=>({pid,lignes:Object.entries(o).map(([rid,x])=>({rid,j:x.j,pu:pxMove(rid),m:x.j*pxMove(rid)}))})).map(g=>Object.assign(g,{tot:g.lignes.reduce((a,l)=>a+l.m,0),j:g.lignes.reduce((a,l)=>a+l.j,0)})).sort((a,b)=>b.tot-a.tot);
+  const rd={lignes:Object.entries(rdM).map(([rid,x])=>({rid,j:x.j,pu:pxSal(rid),m:x.j*pxSal(rid)}))};rd.tot=rd.lignes.reduce((a,l)=>a+l.m,0);rd.j=rd.lignes.reduce((a,l)=>a+l.j,0);
+  const ind=Object.entries(indep).map(([rid,o])=>{const pu=pxSal(rid);const lignes=Object.entries(o).map(([pid,x])=>({pid,j:x.j,pu,m:x.j*pu})).sort((a,b)=>(a.pid==='RD')-(b.pid==='RD')||b.m-a.m);return {rid,lignes,j:lignes.reduce((a,l)=>a+l.j,0),tot:lignes.reduce((a,l)=>a+l.m,0)}});
+  return {proj,rd,ind,conges,manque:[...manque]}}
+const ftNomR=rid=>{const r=byId('ressources',rid)||{};return (r.code?r.code+' · ':'')+(r.nom||rid)};
+const ftNomP=pid=>pid==='RD'?'R&D':pid?libProjet(byId('projets',pid)||{nom:pid}):'Sans projet';
+function vFactTn(){const T0=head('Administration','Factures Move OS et indépendants');if(!estAdmin)return T0+'<div class="empty">Réservé aux administrateurs.</div>';
+  if(!ui.couts){chargerCouts();return T0+(ui.coutsErr?'<div class="empty">Coûts illisibles : '+esc(ui.coutsErr)+'</div>':'<div class="empty">Chargement des coûts…</div>')}
+  const m=ui.ftMois||(ui.ftMois=moisPrecedent());const X=ftCalc(m);const totMove=X.proj.reduce((a,g)=>a+g.tot,0)+X.rd.tot,totInd=X.ind.reduce((a,g)=>a+g.tot,0);
+  let h=head('Administration','Factures Move OS et indépendants','<button class="btn o" data-act="ftPdf">PDF (zip)</button><button class="btn o" data-act="ftXlsx">Export Excel</button>');
+  h+='<div class="filters"><label class="f">Mois<input type="month" data-ui="ftMois" value="'+m+'"></label><div class="note i small" style="flex:1;min-width:280px"><b>Move OS</b> (CDS Tunis) : une préfacture par projet, jours d\'activité au tarif Move OS ; les jours de R&amp;D sont facturés au coût salarial, dans une préfacture R&amp;D à part ; les congés ne sont pas facturés. <b>Indépendants</b> : une facture par consultant, tous les jours d\'activité et de R&amp;D à son coût journalier, détaillés par projet. Qui facture quoi se règle dans Marges › Coûts journaliers.</div></div>';
+  if(X.manque.length)h+='<div class="note small" style="margin:0 0 12px;background:#FBF0D9;color:#6B4700">Tarif manquant pour : '+X.manque.map(r=>esc(ftNomR(r))).join(', ')+'. Leurs jours sont comptés à 0 € : renseignez le tarif Move OS ou le coût dans Marges.</div>';
+  h+='<section class="kpis">'+kpi('Move OS · activité',eur2(totMove-X.rd.tot),nf(X.proj.reduce((a,g)=>a+g.j,0))+' j · '+X.proj.length+' projet'+(X.proj.length>1?'s':''))+kpi('Move OS · R&D',eur2(X.rd.tot),nf(X.rd.j)+' j au coût salarial')+kpi('Total Move OS',eur2(totMove),'à facturer à Harington')+kpi('Indépendants',eur2(totInd),X.ind.map(g=>esc((byId('ressources',g.rid)||{}).nom||'')+' '+eur2(g.tot)).join(' · ')||'—')+'</section>';
+  const tbl=(rows,foot)=>'<div class="scroll"><table class="tbl"><thead><tr><th>Collaborateur</th><th class="n">Jours</th><th class="n">Prix / jour</th><th class="n">Montant HT</th></tr></thead><tbody>'+rows+foot+'</tbody></table></div>';
+  h+='<section class="card"><h2 style="margin:0 0 8px">Préfactures Move OS → Harington, par projet</h2>'+(X.proj.length?X.proj.map(g=>'<h3 style="margin:14px 0 4px">'+esc(ftNomP(g.pid))+' <span class="small muted" style="font-weight:400">· '+nf(g.j)+' j</span></h3>'+tbl(g.lignes.sort((a,b)=>b.m-a.m).map(l=>'<tr><td>'+esc(ftNomR(l.rid))+'</td><td class="n">'+nf(l.j)+'</td><td class="n">'+eur2(l.pu)+'</td><td class="n" style="font-weight:700">'+eur2(l.m)+'</td></tr>').join(''),'<tr style="font-weight:800;background:#F3F5F8"><td>Total '+esc(ftNomP(g.pid))+'</td><td class="n">'+nf(g.j)+'</td><td></td><td class="n">'+eur2(g.tot)+'</td></tr>')).join(''):'<div class="empty">Aucun jour d\'activité Move OS ce mois.</div>')+
+    (X.rd.lignes.length?'<h3 style="margin:18px 0 4px">R&amp;D (au coût salarial) <span class="small muted" style="font-weight:400">· '+nf(X.rd.j)+' j</span></h3>'+tbl(X.rd.lignes.sort((a,b)=>b.m-a.m).map(l=>'<tr><td>'+esc(ftNomR(l.rid))+'</td><td class="n">'+nf(l.j)+'</td><td class="n">'+eur2(l.pu)+'</td><td class="n" style="font-weight:700">'+eur2(l.m)+'</td></tr>').join(''),'<tr style="font-weight:800;background:#F3F5F8"><td>Total R&amp;D</td><td class="n">'+nf(X.rd.j)+'</td><td></td><td class="n">'+eur2(X.rd.tot)+'</td></tr>'):'')+
+    '<p style="margin:14px 0 0;font-weight:800">Total Move OS : '+eur2(totMove)+'</p></section>';
+  h+='<section class="card"><h2 style="margin:0 0 8px">Factures des indépendants → Harington</h2>'+(X.ind.length?X.ind.map(g=>'<h3 style="margin:14px 0 4px">'+esc(ftNomR(g.rid))+' <span class="small muted" style="font-weight:400">· '+nf(g.j)+' j · '+eur2(g.lignes[0]?g.lignes[0].pu:0)+' / jour</span></h3><div class="scroll"><table class="tbl"><thead><tr><th>Projet</th><th class="n">Jours</th><th class="n">Prix / jour</th><th class="n">Montant HT</th></tr></thead><tbody>'+g.lignes.map(l=>'<tr><td>'+esc(ftNomP(l.pid))+'</td><td class="n">'+nf(l.j)+'</td><td class="n">'+eur2(l.pu)+'</td><td class="n" style="font-weight:700">'+eur2(l.m)+'</td></tr>').join('')+'<tr style="font-weight:800;background:#F3F5F8"><td>Total</td><td class="n">'+nf(g.j)+'</td><td></td><td class="n">'+eur2(g.tot)+'</td></tr></tbody></table></div>').join(''):'<div class="empty">Aucun jour d\'indépendant ce mois.</div>')+'</section>';
+  const cg=Object.entries(X.conges);if(cg.length)h+='<p class="small muted">Congés non facturés : '+cg.map(([r,j])=>esc(ftNomR(r))+' '+nf(j)+' j').join(' · ')+'</p>';
+  return h}
+async function ftPdf(){const m=ui.ftMois;const X=ftCalc(m);let JS;try{JS=await chargerJsPDF()}catch(e){toast(e.message);return}
+  const t=v=>String(v==null?'':v).replace(/[\u00a0\u202f]/g,' ');const E2=v=>t(eur2(v));const NAVY=[33,50,78],PLUM=[120,78,97],MUTED=[74,84,104];const sorties=[];const ml=moisLabel(m);
+  const doc1=(titre,emetteur,sous,head,body,tot,nom)=>{const doc=new JS({unit:'mm',format:'a4'});const W=210,M=14;doc.setFillColor(...NAVY);doc.rect(0,0,W,28,'F');doc.setTextColor(255);doc.setFont('helvetica','bold');doc.setFontSize(16);doc.text(t(titre),M,13);doc.setFont('helvetica','normal');doc.setFontSize(9.5);doc.text(t(emetteur+' → Harington Technologies · '+ml),M,21);
+    doc.setTextColor(...NAVY);doc.setFont('helvetica','bold');doc.setFontSize(13);doc.text(t(sous),M,39);
+    doc.autoTable({startY:46,head:[head],body:body.map(r=>r.map((c,i)=>({content:t(c),styles:i?{halign:'right'}:{}}))),foot:[[{content:'Total HT',colSpan:3,styles:{fillColor:PLUM,textColor:255,fontStyle:'bold'}},{content:E2(tot),styles:{halign:'right',fillColor:PLUM,textColor:255,fontStyle:'bold'}}]],showFoot:'lastPage',styles:{fontSize:9.5,cellPadding:2,textColor:[27,28,28]},headStyles:{fillColor:[255,255,255],textColor:MUTED,fontStyle:'bold',lineWidth:{bottom:0.4},lineColor:NAVY},didParseCell:d=>{if(d.section==='head'&&d.column.index>=1)d.cell.styles.halign='right'},margin:{left:M,right:M}});
+    doc.setFontSize(8);doc.setTextColor(...MUTED);doc.text(t('Document de travail préparé par le pilotage Mecalux, non valable comme facture.'),M,doc.internal.pageSize.getHeight()-8);
+    sorties.push({blob:doc.output('blob'),nom:(nom+'_'+m).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^\w-]+/g,'_')+'.pdf'})};
+  X.proj.forEach(g=>doc1('Préfacture Move OS','Move OS',ftNomP(g.pid),['Collaborateur','Jours','Prix / jour HT','Montant HT'],g.lignes.map(l=>[ftNomR(l.rid),nf(l.j),eur2(l.pu),eur2(l.m)]),g.tot,'MoveOS_'+ftNomP(g.pid)));
+  if(X.rd.lignes.length)doc1('Préfacture Move OS · R&D','Move OS','R&D (au coût salarial)',['Collaborateur','Jours','Coût / jour HT','Montant HT'],X.rd.lignes.map(l=>[ftNomR(l.rid),nf(l.j),eur2(l.pu),eur2(l.m)]),X.rd.tot,'MoveOS_RD');
+  X.ind.forEach(g=>{const r=byId('ressources',g.rid)||{};doc1('Préfacture · indépendant',r.nom||'',r.nom||'',['Projet','Jours','Prix / jour HT','Montant HT'],g.lignes.map(l=>[ftNomP(l.pid),nf(l.j),eur2(l.pu),eur2(l.m)]),g.tot,'Independant_'+(r.nom||g.rid))});
+  if(!sorties.length){toast('Rien à facturer ce mois.');return}
+  const dl=(b,n)=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=n;document.body.appendChild(a);a.click();a.remove()};
+  const Z=await chargerJSZip();const z=new Z();sorties.forEach(o=>z.file(o.nom,o.blob));dl(await z.generateAsync({type:'blob'}),'Factures_MoveOS_independants_'+m+'.zip');toast(sorties.length+' documents téléchargés')}
+async function ftXlsx(){const m=ui.ftMois;const X=ftCalc(m);let EX;try{if(!window.ExcelJS)await chargerScript('https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js');EX=window.ExcelJS}catch(e){toast('Export indisponible');return}
+  const wb=new EX.Workbook();const ws=wb.addWorksheet('Détail');ws.columns=[{header:'Émetteur',width:16},{header:'Préfacture',width:34},{header:'Collaborateur',width:28},{header:'Projet',width:34},{header:'Jours',width:8},{header:'Prix / jour HT',width:14},{header:'Montant HT',width:14}];
+  X.proj.forEach(g=>g.lignes.forEach(l=>ws.addRow(['Move OS',ftNomP(g.pid),ftNomR(l.rid),ftNomP(g.pid),l.j,l.pu,l.m])));X.rd.lignes.forEach(l=>ws.addRow(['Move OS','R&D (coût salarial)',ftNomR(l.rid),'R&D',l.j,l.pu,l.m]));
+  X.ind.forEach(g=>g.lignes.forEach(l=>ws.addRow(['Indépendant',(byId('ressources',g.rid)||{}).nom||'',ftNomR(g.rid),ftNomP(l.pid),l.j,l.pu,l.m])));
+  ws.getRow(1).font={bold:true};[6,7].forEach(c=>ws.getColumn(c).numFmt='#,##0.00 €');ws.autoFilter={from:'A1',to:'G1'};
+  const buf=await wb.xlsx.writeBuffer();const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([buf]));a.download='Factures_MoveOS_independants_'+m+'.xlsx';a.click()}
 function vMarges(){if(!estAdmin)return head('Administration','Marges')+'<div class="empty">Réservé aux administrateurs.</div>';
   if(!ui.couts){chargerCouts();return head('Administration','Marges')+(ui.coutsErr?'<div class="empty">Coûts illisibles : '+esc(ui.coutsErr)+'</div>':'<div class="empty">Chargement des coûts…</div>')}
   const m=ui.mgMois||(ui.mgMois=moisPrecedent());const M=marges(m);const T=M.projets.reduce((t,x)=>{['fact','jours','cout','frais','pd','marge'].forEach(k=>t[k]+=x[k]);return t},{fact:0,jours:0,cout:0,frais:0,pd:0,marge:0});
@@ -1569,9 +1619,9 @@ function vMarges(){if(!estAdmin)return head('Administration','Marges')+'<div cla
   const P=ui.cparams;const pin=(k,lib,st)=>'<label class="f">'+lib+'<input type="number" step="'+(st||'any')+'" data-cparam="'+k+'" value="'+esc(P[k])+'"></label>';
   h+='<section class="card"><h2 style="margin:0 0 4px">Coûts journaliers</h2><p class="small muted" style="margin:0 0 10px">Salariés : (salaire mensuel TND × coefficient × nombre de salaires + avantages annuels TND) ÷ jours travaillés par an ÷ taux de change. Externes : coût journalier direct en euros (prioritaire). Tarif Move OS : prix journalier facturé par Move OS à Harington ; s\'il est renseigné, c\'est lui qui compte dans la marge Harington. Chaque modification est enregistrée aussitôt.</p>'+
     '<div class="filters">'+pin('coef','Coefficient charges')+pin('mois','Salaires par an')+pin('avantages_tnd','Avantages / an (TND)')+pin('jours','Jours travaillés / an')+pin('taux','Taux de change (TND pour 1 €)')+'</div>'+
-    '<div class="scroll"><table class="tbl"><thead><tr><th>Ressource</th><th class="n">Salaire mensuel (TND)</th><th class="n">Coût direct (€ / jour)</th><th class="n">Coût salarial / jour</th><th class="n">Tarif Move OS (€ / jour)</th><th class="n">Marge Move OS / jour</th></tr></thead><tbody>'+
+    '<div class="scroll"><table class="tbl"><thead><tr><th>Ressource</th><th class="n">Salaire mensuel (TND)</th><th class="n">Coût direct (€ / jour)</th><th class="n">Coût salarial / jour</th><th class="n">Tarif Move OS (€ / jour)</th><th class="n">Marge Move OS / jour</th><th>Facturé par</th><th>Jusqu\'au</th></tr></thead><tbody>'+
     list('ressources').slice().sort((a,b)=>(b.actif!==false)-(a.actif!==false)||String(a.nom).localeCompare(String(b.nom))).map(r=>{const c=ui.couts[r.id]||{};const cj=coutJour(r.id);
-      return '<tr'+(r.actif===false?' style="opacity:.6"':'')+'><td>'+esc((r.code?r.code+' · ':'')+r.nom)+(r.actif===false?' <span class="small muted">(inactif)</span>':'')+'</td><td class="n"><input type="number" step="1" style="width:110px;text-align:right" data-cout="'+r.id+'" data-f="salaire_tnd" value="'+esc(c.salaire_tnd??'')+'"></td><td class="n"><input type="number" step="0.01" style="width:100px;text-align:right" data-cout="'+r.id+'" data-f="cout_jour_eur" value="'+esc(c.cout_jour_eur??'')+'"></td><td class="n" style="font-weight:700">'+(cj==null?'—':eur2(cj))+'</td><td class="n"><input type="number" step="0.01" style="width:100px;text-align:right" data-cout="'+r.id+'" data-f="achat_eur" value="'+esc(c.achat_eur??'')+'"></td><td class="n">'+(cj!=null&&!vide(c.achat_eur)?'<b style="color:'+(num(c.achat_eur)-cj<0?'var(--bad)':'var(--navy)')+'">'+eur2(num(c.achat_eur)-cj)+'</b>':'—')+'</td></tr>'}).join('')+'</tbody></table></div></section>';
+      return '<tr'+(r.actif===false?' style="opacity:.6"':'')+'><td>'+esc((r.code?r.code+' · ':'')+r.nom)+(r.actif===false?' <span class="small muted">(inactif)</span>':'')+'</td><td class="n"><input type="number" step="1" style="width:110px;text-align:right" data-cout="'+r.id+'" data-f="salaire_tnd" value="'+esc(c.salaire_tnd??'')+'"></td><td class="n"><input type="number" step="0.01" style="width:100px;text-align:right" data-cout="'+r.id+'" data-f="cout_jour_eur" value="'+esc(c.cout_jour_eur??'')+'"></td><td class="n" style="font-weight:700">'+(cj==null?'—':eur2(cj))+'</td><td class="n"><input type="number" step="0.01" style="width:100px;text-align:right" data-cout="'+r.id+'" data-f="achat_eur" value="'+esc(c.achat_eur??'')+'"></td><td class="n">'+(cj!=null&&!vide(c.achat_eur)?'<b style="color:'+(num(c.achat_eur)-cj<0?'var(--bad)':'var(--navy)')+'">'+eur2(num(c.achat_eur)-cj)+'</b>':'—')+'</td><td><select data-coutfact="'+r.id+'"><option value="">—</option><option value="move"'+(c.facturation==='move'?' selected':'')+'>Move OS</option><option value="indep"'+(c.facturation==='indep'?' selected':'')+'>Indépendant</option></select></td><td><input type="date" data-coutfin="'+r.id+'" value="'+esc(c.facturation_fin||'')+'" title="Dernier jour facturé (changement de statut)"></td></tr>'}).join('')+'</tbody></table></div></section>';
   return h}
 document.addEventListener('change',async e=>{const t=e.target;if(!t.matches||!(t.matches('[data-cout]')||t.matches('[data-cparam]')))return;e.stopImmediatePropagation();
   const v=t.value===''?null:Number(String(t.value).replace(',','.'));if(v!==null&&!Number.isFinite(v)){toast('Valeur invalide');return}
@@ -1579,6 +1629,10 @@ document.addEventListener('change',async e=>{const t=e.target;if(!t.matches||!(t
     else{const rid=t.dataset.cout,f=t.dataset.f;const cur=Object.assign({ressource_id:rid,salaire_tnd:null,cout_jour_eur:null,achat_eur:null},ui.couts[rid]||{});cur[f]=v;cur.maj_le=new Date().toISOString();cur.maj_par=moiEmail();
       const {error}=await sb.from('mecalux_couts').upsert(cur);if(error)throw error;ui.couts[rid]=cur}
     toast('Enregistré');render()}catch(err){toast('Enregistrement impossible : '+(err.message||err))}},true);
+document.addEventListener('change',async e=>{const t=e.target;if(!t.matches||!(t.matches('[data-coutfact]')||t.matches('[data-coutfin]')))return;e.stopImmediatePropagation();
+  const rid=t.dataset.coutfact||t.dataset.coutfin;const cur=Object.assign({ressource_id:rid,salaire_tnd:null,cout_jour_eur:null,achat_eur:null},ui.couts[rid]||{});
+  if(t.dataset.coutfact)cur.facturation=t.value||null;else cur.facturation_fin=t.value||null;cur.maj_le=new Date().toISOString();cur.maj_par=moiEmail();
+  try{const {error}=await sb.from('mecalux_couts').upsert(cur);if(error)throw error;ui.couts[rid]=cur;toast('Enregistré');render()}catch(err){toast('Enregistrement impossible : '+(err.message||err))}},true);
 /* ---------- analyse des frais non facturés (données chiffrées, arrêtée au 30/09/2026) ---------- */
 const AF_TYPES=['Hôtel','Location de voiture','Carburant','Péage','Train','Avion','Bus / taxi / VTC'];
 const AF_ST={facture:'En facture',prefacture:'En préfacture Zakia',octobre:'Facturée en octobre',non:'Non trouvée'};
@@ -2650,6 +2704,8 @@ document.addEventListener('click',async e=>{
     case'spBdc':spBdcDlg(b.dataset.pid||'');break;
     case'spFact':spFactDlg(b.dataset.pid||'');break;
     case'spBdcJoindre':spBdcJoindre(b.dataset.b);break;
+    case'ftPdf':ftPdf();break;
+    case'ftXlsx':ftXlsx();break;
     case'echNew':echDlg(b.dataset.id,'');break;
     case'echEdit':echDlg(b.dataset.id,b.dataset.e);break;
     case'echDel':{const p=byId('projets',b.dataset.id);if(!p)break;const E=Array.isArray(p.echeances)?p.echeances:[];const e=E.find(x=>x.id===b.dataset.e);if(!e)break;const pf=pfOf(p.id,e.mois);if(pf&&pf.statut!=='Brouillon'){toast('Échéance dans une préfacture '+pf.statut.toLowerCase()+' : suppression impossible.');break}
