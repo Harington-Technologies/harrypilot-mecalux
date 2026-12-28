@@ -125,6 +125,8 @@ dialog::backdrop{background:rgba(33,50,78,.45)}
 .cb.t-form,.sw.t-form{background:#3E7D3A;color:#fff;border-color:#3E7D3A}.cb.t-form.demi{background:linear-gradient(90deg,#3E7D3A 50%,#fff 50%)}
 .cb.t-formh,.sw.t-formh{background:#7A8F2A;color:#fff;border-color:#7A8F2A}.cb.t-formh.demi{background:linear-gradient(90deg,#7A8F2A 50%,#fff 50%)}
 .cb.t-depl,.sw.t-depl{background:#1F6F78;color:#fff;border-color:#1F6F78}.cb.t-rd,.sw.t-rd{background:#8A5A00;color:#fff;border-color:#8A5A00}.cb.t-conge,.sw.t-conge{background:#2E6B4F;color:#fff;border-color:#2E6B4F}
+.t-tps{background:#A23B3B;color:#fff;border-color:#A23B3B}
+.t-crq{background:#6B4FA0;color:#fff;border-color:#6B4FA0}
 .cb{font-size:11px}.sw{min-width:20px;width:auto;padding:0 3px}
 .cb.bc{height:22px;font-size:10.5px;border-style:dashed;margin-bottom:6px}
 .cb.bset{border-style:solid}
@@ -289,7 +291,8 @@ function projStats(pid){
   return {joursPrev,montPrev,fraisPrev,joursReal,montReal,fraisReal,fraisRefac,resIds,totalPrev:montPrev+fraisPrev,totalReal:montReal+fraisReal};
 }
 /* jours facturés au TJM, avec majoration samedi / dimanche et férié (à partir du calendrier quand il existe) */
-function prestationLignes(pid,rid,mois){const out=[];const R=S.regles;const kS=num(R.majSamedi||150)/100,kD=num(R.majDimFerie||200)/100;
+function prestationLignes(pid,rid,mois){const out=[];if(estForfait(byId('projets',pid)))return out; // forfait : les jours servent au CRA, la facturation se fait par échéance
+const R=S.regles;const kS=num(R.majSamedi||150)/100,kD=num(R.majDimFerie||200)/100;
   const c=list('calendrier').find(x=>x.projetId===pid&&x.ressourceId===rid&&x.mois===mois&&x.jours&&Object.keys(x.jours).length);
   const lib=ph=>ph==='mes'?'Mise en service sur site':ph==='pil'?'Pilotage':ph==='pmo'?'PMO':ph==='hyp'?'Hypercare':ph==='form'?'Formation Mecalux':ph==='formh'?'Formation Harington':'Développement';
   if(c){const info={};joursMois(mois).forEach(j=>info[j.iso]=j);const PH=['dev','mes','pil','pmo','hyp','form','formh'];const b={};
@@ -318,7 +321,7 @@ function libMarchand(f){return (f.marchand&&!estIdTech(f.marchand))?f.marchand:(
 const RUBRIQUES=[['prestation','Jours d\'intervention'],['bareme','Frais au barème'],['frais','Frais réels']];
 function pfLines(pid,mois){
   if(mois==='passif')return passifLines(pid);
-  const lines=[];const m=1+num(S.regles.margeFrais)/100;const marge=m!==1?' (+'+nf(S.regles.margeFrais)+' %)':'';
+  const lines=[];{const P0=byId('projets',pid);if(estForfait(P0))echeancesMois(P0,mois).forEach(e=>lines.push({type:'prestation',echeance:e.id,collab:{id:'',nom:'Forfait',code:''},libelle:'Échéance'+(e.libelle?' · '+e.libelle:'')+(num(P0.forfaitMontant)?' ('+nf(Math.round(num(e.montant)/num(P0.forfaitMontant)*1000)/10)+' % du forfait)':''),qte:1,unite:'forfait',pu:num(e.montant),montant:num(e.montant)}))}const m=1+num(S.regles.margeFrais)/100;const marge=m!==1?' (+'+nf(S.regles.margeFrais)+' %)':'';
   const tmp=list('temps').filter(t=>t.projetId===pid&&t.mois===mois&&num(t.jours)>0);
   const fr=list('frais').filter(f=>f.projetId===pid&&f.mois===mois&&f.refacturable!==false&&fraisCompte(f));
   const cals=list('calendrier').filter(c=>c.projetId===pid&&c.mois===mois&&c.baremes&&Object.keys(c.baremes).length);
@@ -342,7 +345,7 @@ function pfLines(pid,mois){
   return lines;
 }
 function pfGroupes(L){const out=[];L.forEach(l=>{const k=l.collab?l.collab.id:'';let g=out.find(x=>x.k===k);if(!g){g={k,collab:l.collab||null,lignes:[],jours:0,presta:0,bareme:0,frais:0,total:0};out.push(g)}
-  g.lignes.push(l);g.total+=num(l.montant);if(l.type==='prestation'){g.jours+=num(l.qte);g.presta+=num(l.montant)}else if(l.type==='bareme')g.bareme+=num(l.montant);else g.frais+=num(l.montant)});return out}
+  g.lignes.push(l);g.total+=num(l.montant);if(l.type==='prestation'){if(l.unite==='j')g.jours+=num(l.qte);g.presta+=num(l.montant)}else if(l.type==='bareme')g.bareme+=num(l.montant);else g.frais+=num(l.montant)});return out}
 const totRub=(L,t)=>L.filter(l=>(l.type||'frais')===t).reduce((x,l)=>x+num(l.montant),0);
 function pfDocId(pid,mois){return pid+'_'+mois}
 function pfOf(pid,mois){return byId('prefactures',pfDocId(pid,mois))}
@@ -418,7 +421,7 @@ function calcFrais(c){
 /* ---------- persistance : Supabase ---------- */
 const TABLES={
   ressources:['id','code','nom','pays','actif','date_fin','role','ville','profil','tjm_vente','tjm_cout','email','tarifs','maj_le'],
-  projets:['id','client','nom','site','distance_km','ref_mecalux','dev_debut','dev_fin','mes_debut','mes_fin','budget_montant','cloture','visible_mecalux','notes','cp_mecalux_prenom','cp_mecalux_nom','cp_mecalux_email','cp_harington_id','mode','forfait_montant','forfait_jours','maj_le'],
+  projets:['id','client','nom','site','distance_km','ref_mecalux','dev_debut','dev_fin','mes_debut','mes_fin','budget_montant','cloture','visible_mecalux','notes','cp_mecalux_prenom','cp_mecalux_nom','cp_mecalux_email','cp_harington_id','mode','forfait_montant','forfait_jours','echeances','maj_le'],
   affectations:['id','projet_id','ressource_id','phase','jours_prevus','tjm','maj_le'],
   temps:['id','projet_id','ressource_id','mois','phase','jours','maj_le'],
   frais:['id','projet_id','ressource_id','mois','date','categorie','montant','note','refacturable','justif','deja_facture','par_jour','prix_jour','jours','jours_auto','justifs','pleo_receipt','import_id','source','statut','motif','pleo_ref','marchand','categorie_pleo','perso','types_jours','maj_le'],
@@ -681,9 +684,34 @@ function bilanForfait(pid){const A=list('aleas').filter(a=>a.projetId===pid),C=l
   const jc=list('calendrier').filter(c=>c.projetId===pid).reduce((x,c)=>x+valsJ(c.jours||{}).reduce((y,v)=>{const j=pj(v);return y+(j&&TYPES_J[j.t]&&!TYPES_J[j.t].nonTravaille?j.q:0)},0),0);
   const somA=L=>({j:L.reduce((x,a)=>x+num(a.jours),0),m:L.reduce((x,a)=>x+num(a.montantJours)+num(a.frais),0)}),somC=L=>({j:L.reduce((x,c)=>x+num(c.impactJours),0),m:L.reduce((x,c)=>x+num(c.impactMontant),0)});
   return {A,C,jc,aT:somA(A),aV:somA(v(A)),cT:somC(C),cV:somC(v(C))}}
+// Échéancier de facturation d'un projet au forfait
+const echeancesMois=(p,m)=>(Array.isArray(p&&p.echeances)?p.echeances:[]).filter(e=>e&&e.mois===m&&num(e.montant)>0);
+function vEcheancier(p,b){const E=(Array.isArray(p.echeances)?p.echeances:[]).slice().sort((x,y)=>String(x.mois||'').localeCompare(String(y.mois||''))||String(x.date||'').localeCompare(String(y.date||'')));
+  const F=num(p.forfaitMontant),FR=F+(b?b.cV.m:0),tot=E.reduce((x,e)=>x+num(e.montant),0);const stE=e=>{const pf=pfOf(p.id,e.mois);if(!pf)return ['Prévue',''];if(pf.statut==='Facturée')return ['Facturée','ok'];if(pf.statut==='Brouillon')return ['En préfacture','warn'];return [pf.statut,'warn']};
+  const fact=E.filter(e=>stE(e)[0]==='Facturée').reduce((x,e)=>x+num(e.montant),0);
+  let h='<section class="card"><div class="card-h"><h2>Échéancier de facturation</h2>'+(peutPleo?'<button class="btn p sm" data-act="echNew" data-id="'+p.id+'">+ Échéance</button>':'')+'</div>'+
+    '<p class="small muted" style="margin:0 0 8px">Le forfait se facture par échéance : chaque échéance apparaît dans la préfacture de son mois de facturation. Les jours saisis dans la saisie mensuelle (Dév., mise en service, temps perdu, change request) servent au suivi de l\'activité et ne sont pas facturés au jour.</p>';
+  if(!E.length)return h+'<div class="empty">Aucune échéance. Ajoutez-les pour facturer ce forfait.</div></section>';
+  h+='<div class="scroll"><table class="tbl"><thead><tr><th>Mois de facturation</th><th>Échéance</th><th>Date prévue</th><th class="n">Montant HT</th><th class="n">% du forfait</th><th>Statut</th><th></th></tr></thead><tbody>'+
+    E.map(e=>{const st=stE(e);return '<tr><td style="text-transform:capitalize;font-weight:600">'+(e.mois?moisLabel(e.mois):'—')+'</td><td>'+esc(e.libelle||'')+'</td><td class="small">'+(e.date?dateFr(e.date):'')+'</td><td class="n" style="font-weight:700">'+eur2(num(e.montant))+'</td><td class="n">'+(F?nf(Math.round(num(e.montant)/F*1000)/10)+' %':'—')+'</td><td><span class="pill '+st[1]+'">'+esc(st[0])+'</span>'+(e.mois?' <a class="small" href="#prefacture-'+pfDocId(p.id,e.mois)+'">préfacture</a>':'')+'</td><td style="white-space:nowrap">'+(peutPleo?'<button class="lnk" data-act="echEdit" data-id="'+p.id+'" data-e="'+esc(e.id)+'" title="Modifier">✏️</button><button class="lnk" data-act="echDel" data-id="'+p.id+'" data-e="'+esc(e.id)+'" title="Supprimer">🗑️</button>':'')+'</td></tr>'}).join('')+
+    '<tr style="font-weight:800"><td colspan="3">Total des échéances</td><td class="n">'+eur2(tot)+'</td><td class="n">'+(F?nf(Math.round(tot/F*1000)/10)+' %':'')+'</td><td colspan="2" class="small">'+eur2(fact)+' facturés · '+eur2(tot-fact)+' restants</td></tr></tbody></table></div>'+
+    (F&&Math.abs(tot-FR)>0.01?'<p class="small" style="margin:8px 0 0;color:var(--warn)">Les échéances ('+eur2(tot)+') ne couvrent pas '+(b&&b.cV.m?'le forfait révisé':'le forfait')+' ('+eur2(FR)+') : écart de '+eur2(FR-tot)+'.</p>':'')+'</section>';
+  return h}
+function echDlg(pid,eid){const p=byId('projets',pid);if(!p)return;const E=Array.isArray(p.echeances)?p.echeances:[];const e=E.find(x=>x.id===eid)||{};const F=num(p.forfaitMontant);
+  document.getElementById('dlgBody').innerHTML='<h2>'+(eid?'Modifier l\'échéance':'Nouvelle échéance')+'</h2><p class="small muted" style="margin:0 0 10px">'+esc(libProjet(p))+(F?' · forfait '+eur2(F):'')+'</p>'+
+    '<label class="f">Libellé<input id="ecL" value="'+esc(e.libelle||'')+'" placeholder="Ex. 30 % à la commande, 40 % à la mise en service…"></label><div class="grid2"><label class="f">Mois de facturation<input type="month" id="ecM" value="'+esc(e.mois||ui.saisieMois||today().slice(0,7))+'"></label><label class="f">Date prévue (facultatif)<input type="date" id="ecD" value="'+esc(e.date||'')+'"></label>'+
+    '<label class="f">Montant HT<input id="ecV" inputmode="decimal" value="'+(e.montant!=null?String(e.montant).replace('.',','):'')+'"></label>'+(F?'<label class="f">ou % du forfait<input id="ecP" inputmode="decimal" placeholder="ex. 30"></label>':'')+'</div><div id="ecErr" class="small" style="color:var(--bad)"></div>'+
+    '<div class="row"><span class="sp"></span><button class="btn o" data-dlg="close">Annuler</button><button class="btn p" id="ecGo">Enregistrer</button></div>';
+  dlg.showModal();const P=document.getElementById('ecP'),V=document.getElementById('ecV');if(P)P.oninput=()=>{const x=num(P.value);if(x>0)V.value=String(Math.round(F*x)/100).replace('.',',')};
+  document.getElementById('ecGo').onclick=async()=>{const m=document.getElementById('ecM').value,v=num(V.value),Er=document.getElementById('ecErr');if(!m){Er.textContent='Indiquez le mois de facturation.';return}if(!(v>0)){Er.textContent='Indiquez le montant.';return}
+    const pf=pfOf(pid,m);if(pf&&pf.statut!=='Brouillon'){Er.textContent='La préfacture de '+moisLabel(m)+' est déjà '+pf.statut.toLowerCase()+' : choisissez un autre mois ou remettez-la en brouillon.';return}
+    if(eid){const old=E.find(x=>x.id===eid);const pfo=old&&pfOf(pid,old.mois);if(pfo&&pfo.statut!=='Brouillon'){Er.textContent='Cette échéance est dans une préfacture '+pfo.statut.toLowerCase()+' : elle ne peut plus être modifiée.';return}}
+    const ne={id:eid||('e'+Date.now().toString(36)),libelle:document.getElementById('ecL').value.trim(),mois:m,date:document.getElementById('ecD').value,montant:Math.round(v*100)/100};
+    const L=eid?E.map(x=>x.id===eid?ne:x):E.concat([ne]);dlg.close();const ok=await save('projets',pid,Object.assign({},p,{echeances:L}));if(ok)toast('Échéance enregistrée')}}
 function vForfait(p){const id=p.id,b=bilanForfait(id),H=peutPleo;const F=num(p.forfaitMontant),FJ=num(p.forfaitJours);
   let h='<section class="kpis">'+kpi('Forfait vendu',F?eur(F):'—',FJ?nf(FJ)+' jours vendus':'jours vendus non renseignés')+kpi('Jours consommés',nf(b.jc),FJ?Math.round(b.jc/FJ*100)+' % des jours vendus':'d\'après la saisie')+
     kpi('Temps perdus validés',eur(b.aV.m),nf(b.aV.j)+' j · '+nf(b.aT.j)+' j déclarés')+kpi('Change requests validées',eur(b.cV.m),(b.cV.j>=0?'+':'')+nf(b.cV.j)+' j')+kpi('Forfait révisé',F?eur(F+b.cV.m):'—','forfait + change requests validées')+'</section>';
+  h+=vEcheancier(p,b);
   // temps perdus
   h+='<section class="card"><div class="card-h"><h2>Temps perdus sur site</h2>'+(H?'<button class="btn o sm" data-act="newAlea" data-id="'+id+'">+ Déclarer un temps perdu</button>':'')+'</div>'+
     '<p class="small muted" style="margin:0">Jours où l\'équipe est sur site sans pouvoir travailler : jours-hommes valorisés au TJM de chaque consultant, plus les frais de déplacement de ces jours. Chaque semaine est validée et signée par le chef de projet Mecalux.</p>';
@@ -797,10 +825,10 @@ function vProjet(id){
   h+=est.length?'<div class="scroll"><table class="tbl"><thead><tr><th>Libellé</th><th>Ressource</th><th>Cas</th><th class="n">Jours</th><th class="n">Frais</th><th class="n">Temps de trajet</th><th></th></tr></thead><tbody>'+est.map(e=>'<tr><td style="font-weight:600">'+esc(e.libelle||'Estimation')+'<div class="small muted">'+dateFr((e.majLe||'').slice(0,10))+'</div></td><td>'+esc((byId('ressources',e.ressourceId)||{}).nom||'—')+'</td><td class="small">'+esc((CAS[e.params&&e.params.cas]||{}).nom||'')+'</td><td class="n">'+nf(e.params&&e.params.jours)+'</td><td class="n">'+eur(e.totalFrais)+'</td><td class="n">'+eur(e.trajet)+'</td><td class="n"><button class="btn g sm" data-act="loadEst" data-id="'+e.id+'">Rouvrir</button><button class="btn g sm" data-act="pdfEstId" data-id="'+e.id+'">PDF</button><button class="btn g sm" data-act="delEst" data-id="'+e.id+'" aria-label="Supprimer l\'estimation">Supprimer</button></td></tr>').join('')+'</tbody><tfoot><tr><td colspan="4">Total frais estimés</td><td class="n">'+eur(s.fraisPrev)+'</td><td class="n">'+eur(est.reduce((x,e)=>x+num(e.trajet),0))+'</td><td></td></tr></tfoot></table></div>':'<div class="empty">Utilisez le calculateur pour estimer les frais de la mise en service, puis enregistrez l\'estimation sur ce projet.</div>';
   h+='</section>';
   // mois par mois
-  const months=[...new Set(list('temps').filter(t=>t.projetId===id).map(t=>t.mois).concat(list('frais').filter(f=>f.projetId===id).map(f=>f.mois),list('calendrier').filter(c=>c.projetId===id).map(c=>c.mois)))].sort();
+  const months=[...new Set((estForfait(p)?(p.echeances||[]).map(e=>e.mois).filter(Boolean):[]).concat(list('temps').filter(t=>t.projetId===id).map(t=>t.mois),list('frais').filter(f=>f.projetId===id).map(f=>f.mois),list('calendrier').filter(c=>c.projetId===id).map(c=>c.mois)))].sort();
   h+='<section class="card"><div class="card-h"><h2>Réalisé mois par mois</h2><a class="btn o sm" href="#saisie" data-saisieproj="'+id+'">Saisir des jours ou des frais</a></div>';
   h+=months.length?'<div class="scroll"><table class="tbl"><thead><tr><th>Mois</th><th class="n">Jours</th><th class="n">Prestations</th><th class="n">Frais (barème + réels)</th><th class="n">Total</th><th>Préfacture</th></tr></thead><tbody>'+months.map(m=>{const L=pfLines(id,m);const pr=L.filter(l=>l.type==='prestation');const fr=L.filter(l=>l.type!=='prestation');const pf=pfOf(id,m);
-    return '<tr><td style="font-weight:600;text-transform:capitalize">'+moisLabel(m)+'</td><td class="n">'+nf(pr.reduce((x,l)=>x+l.qte,0))+'</td><td class="n">'+eur(pr.reduce((x,l)=>x+l.montant,0))+'</td><td class="n">'+eur(fr.reduce((x,l)=>x+l.montant,0))+'</td><td class="n" style="font-weight:700">'+eur(L.reduce((x,l)=>x+l.montant,0))+'</td><td>'+pfStatusPill(pf)+' <a href="#prefacture-'+pfDocId(id,m)+'" class="small" style="font-weight:600">Ouvrir</a></td></tr>'}).join('')+'</tbody></table></div>':'<div class="empty">Aucun jour ni frais saisi pour l\'instant.</div>';
+    return '<tr><td style="font-weight:600;text-transform:capitalize">'+moisLabel(m)+'</td><td class="n">'+nf(pr.filter(l=>l.unite==='j').reduce((x,l)=>x+l.qte,0))+'</td><td class="n">'+eur(pr.reduce((x,l)=>x+l.montant,0))+'</td><td class="n">'+eur(fr.reduce((x,l)=>x+l.montant,0))+'</td><td class="n" style="font-weight:700">'+eur(L.reduce((x,l)=>x+l.montant,0))+'</td><td>'+pfStatusPill(pf)+' <a href="#prefacture-'+pfDocId(id,m)+'" class="small" style="font-weight:600">Ouvrir</a></td></tr>'}).join('')+'</tbody></table></div>':'<div class="empty">Aucun jour ni frais saisi pour l\'instant.</div>';
   h+='</section>';
   h+='<div class="row"><span class="sp"></span><button class="btn d sm" data-act="delProjet" data-id="'+id+'">Supprimer le projet</button></div>';
   return h;
@@ -994,7 +1022,7 @@ async function moisComplet(pid,rid,m,coche){const je=joursEffectifs(m);
   else{await setJours(pid,rid,m,'dev',0);await setJours(pid,rid,m,'mes',0)}}
 
 /* ---------- calendrier jour par jour ---------- */
-const TYPES_J={dev:{c:'DT',nom:'Développement TN',court:'Dév. TN'},devfr:{c:'DF',nom:'Développement FR',court:'Dév. FR'},mes:{c:'M',nom:'Mise en service',court:'MES'},pil:{c:'P',nom:'Pilotage',court:'Pilot.',techLead:true},pmo:{c:'PM',nom:'PMO',court:'PMO'},hyp:{c:'H',nom:'Hypercare',court:'Hyper.'},form:{c:'FM',nom:'Formation Mecalux',court:'Form. M'},formh:{c:'FH',nom:'Formation Harington',court:'Form. H'},depl:{c:'DP',nom:'Déplacement',court:'Dépl.',nonTravaille:true},rd:{c:'R',nom:'R&D',court:'R&D',nonTravaille:true,sansBareme:true},conge:{c:'C',nom:'Congés',court:'Congés',nonTravaille:true,sansBareme:true}};
+const TYPES_J={dev:{c:'DT',nom:'Développement TN',court:'Dév. TN'},devfr:{c:'DF',nom:'Développement FR',court:'Dév. FR'},mes:{c:'M',nom:'Mise en service',court:'MES'},pil:{c:'P',nom:'Pilotage',court:'Pilot.',techLead:true},pmo:{c:'PM',nom:'PMO',court:'PMO'},hyp:{c:'H',nom:'Hypercare',court:'Hyper.'},form:{c:'FM',nom:'Formation Mecalux',court:'Form. M'},formh:{c:'FH',nom:'Formation Harington',court:'Form. H'},depl:{c:'DP',nom:'Déplacement',court:'Dépl.',nonTravaille:true},rd:{c:'R',nom:'R&D',court:'R&D',nonTravaille:true,sansBareme:true},conge:{c:'C',nom:'Congés',court:'Congés',nonTravaille:true,sansBareme:true},tps:{c:'TP',nom:'Temps perdu sur site',court:'Tps perdu',forfait:true},crq:{c:'CR',nom:'Change request',court:'CR',forfait:true}};
 const totalTravaille=rs=>Object.keys(TYPES_J).filter(k=>!TYPES_J[k].nonTravaille).reduce((x,k)=>x+rs[k].total,0);
 /* barème de frais du jour (montants selon le pays du collaborateur, cf. Règles de frais) */
 /* les 3 barèmes Mecalux (montants repris de la page Règles de frais) */
@@ -1017,7 +1045,9 @@ const JS_COURT=['D','L','M','M','J','V','S'];
 function calId(pid,rid,m){return [pid,rid,m].join('_')}
 // calendrier « Congés et R&D » : hors projet, un par collaborateur et par mois
 const HORS='HORS',TYPES_HORS=['conge','rd'];
-const typesSaisie=pid=>pid===HORS?TYPES_HORS.slice():Object.keys(TYPES_J).filter(k=>!TYPES_HORS.includes(k));
+// projets au forfait : Dév., mise en service, temps perdu sur site, change request (facturés par échéance, pas au jour)
+const TYPES_FORFAIT=['dev','devfr','mes','tps','crq'];
+const typesSaisie=pid=>pid===HORS?TYPES_HORS.slice():estForfait(byId('projets',pid))?TYPES_FORFAIT.slice():Object.keys(TYPES_J).filter(k=>!TYPES_HORS.includes(k)&&!TYPES_J[k].forfait);
 function joursHors(rid,m){const k=calId(HORS,rid,m);return (ui.draft&&ui.draft[k])||((calOf(HORS,rid,m)||{}).jours)||{}}
 function calOf(pid,rid,m){return byId('calendrier',calId(pid,rid,m))}
 function joursMois(m){const [y,mo]=m.split('-').map(Number);const fer={};feriesFR(y).forEach(f=>fer[f[0]]=f[1]);const dim=new Date(y,mo,0).getDate();const out=[];
@@ -1036,7 +1066,7 @@ function resumeJours(jours,m){const info={};joursMois(m).forEach(j=>info[j.iso]=
   entJ(jours||{}).forEach(([iso,v])=>{const j=info[iso],x=pj(v);if(!j||!x||!r[x.t])return;r[x.t][j.ferie?'ferie':j.we?'we':'ouvre']+=x.q;r[x.t].total+=x.q});return r}
 /* jours non travaillés (pas de TJM) : déplacement, R&D, congés ; barème possible le jour de déplacement, jamais en R&D ni en congés */
 // barème de frais : jours de mise en service, de déplacement, de développement FR, d'hypercare ou de formation (Mecalux ou Harington)
-const TYPES_BAREME=['mes','depl','devfr','form','formh','hyp']; // le développement FR peut porter un barème, pas le développement TN
+const TYPES_BAREME=['mes','depl','devfr','form','formh','hyp','tps','crq']; // le développement FR peut porter un barème, pas le développement TN
 function baremeCompte(iso,jours){return pjs((jours||{})[iso]).some(x=>TYPES_BAREME.includes(x.t))}
 function resumeBaremes(baremes,jours){const n={};let tot=0,reel=0;Object.entries(baremes||{}).forEach(([iso,b])=>{if(!BAREMES_J[b]||!baremeCompte(iso,jours))return;n[b]=(n[b]||0)+1;const x=montantBareme(b);tot+=x.v;if(x.reel)reel++});return {n,montant:tot,nuitsReel:reel}}
 let paint=null;
@@ -1155,6 +1185,7 @@ function vSaisie(){
   const tv=(rid,ph)=>{const t=byId('temps',[pid,rid,m,ph].join('_'));return t?t.jours:''};
   resIds.push(...list('calendrier').filter(c=>c.projetId===pid&&c.mois===m&&!resIds.includes(c.ressourceId)).map(c=>c.ressourceId));
   h+='<div class="row" style="justify-content:flex-end"><label class="btn o sm" style="cursor:pointer" title="PDF de Google Agenda (vue semaine) : préremplit les jours de toute l\'équipe">Préremplir depuis Google Agenda (PDF)<input type="file" accept=".pdf" data-agenda="1" hidden></label></div>';
+  if(estForfait(p)){const Em=echeancesMois(p,m),tE=Em.reduce((x,e)=>x+num(e.montant),0);h+='<div class="note small" style="margin:0 0 10px"><b>Projet au forfait</b> : les jours saisis ici (Dév., mise en service, temps perdu sur site, change request) servent au compte rendu d\'activité ; la facturation se fait par échéance. '+(Em.length?'Échéance'+(Em.length>1?'s':'')+' de '+esc(moisLabel(m))+' : <b>'+eur2(tE)+'</b> ('+Em.map(e=>esc(e.libelle||'échéance')).join(', ')+').':'Aucune échéance en '+esc(moisLabel(m))+'.')+' <a href="#projet-'+p.id+'">Voir l\'échéancier</a></div>'}
   h+=vCalendrier(pid,m,resIds);
   const tous=list('frais').filter(f=>f.projetId===pid&&f.mois===m).sort((a,b)=>(a.date||'')>(b.date||'')?1:-1);const fr=tous.filter(f=>f.statut!=='ecarte'),ec=tous.filter(f=>f.statut==='ecarte');
   h+='<section class="card"><div class="card-h"><h2>Frais réels du mois</h2><div class="row">'+(peutPleo?'<a class="btn o sm" href="#import-pleo">Import Pleo de l\'équipe</a>':'')+'<button class="btn o sm" data-act="newFrais"'+(readOnly?' disabled':'')+'>+ Ajouter une dépense</button></div></div>';
@@ -1183,7 +1214,7 @@ function vPrefactures(){
   h+='<section class="kpis">'+kpi('Préfactures du mois',rows.length,'projets avec de l\'activité')+kpi('Montant HT',eur(total),'prestations + frais refacturés')+kpi('À valider',rows.filter(r=>!r.pf||r.pf.statut==='Brouillon').length,'brouillons')+kpi('Validées',rows.filter(r=>r.pf&&r.pf.statut==='Validée').length,'prêtes à envoyer')+kpi('Envoyées',rows.filter(r=>r.pf&&['Envoyée à Mecalux','BDC reçu','Facturée'].includes(r.pf.statut)).length,'figées · BDC / facture')+'</section>';
   const nbAValider=rows.filter(r=>!r.pf||r.pf.statut==='Brouillon').length;
   if(rows.length)h+='<div class="row" style="flex-wrap:wrap;gap:8px;margin:0 0 12px;align-items:center"><button class="btn o" data-act="pfZipTout">Télécharger toutes les préfactures ('+rows.length+')</button>'+(peutPleo?'<button class="btn p" data-act="pfEnvoyerTout"'+(nbAValider?' disabled title="Toutes les préfactures du mois doivent être validées"':'')+'>Envoyer à…</button>'+(nbAValider?'<span class="small muted">'+nbAValider+' préfacture'+(nbAValider>1?'s':'')+' à valider avant l\'envoi</span>':''):'')+'</div>';
-  h+='<section class="card">'+(rows.length?'<div class="scroll"><table class="tbl"><thead><tr><th>Client · projet</th><th class="n">Jours</th><th class="n">Montant HT</th><th>Statut</th><th>N° BDC</th><th>N° facture</th><th></th></tr></thead><tbody>'+rows.map(({p,L,pf,tot})=>'<tr><td style="font-weight:700">'+esc(p.client)+'<div class="small muted" style="font-weight:400">'+esc(p.nom)+'</div></td><td class="n">'+nf((pf&&pf.lignes||L).filter(l=>l.type==='prestation').reduce((x,l)=>x+num(l.qte),0))+'</td><td class="n" style="font-weight:700">'+eur2(tot)+'</td><td>'+pfStatusPill(pf)+(pf&&pf.lignes&&changed(pf,L)?' <span class="pill warn" title="Les saisies ont changé depuis que la préfacture a été figée">Saisies modifiées</span>':'')+'</td><td>'+(pf&&pf.bdc?esc(pf.bdc)+pfPiece(pf,'bdc','BDC '+pf.bdc):pf&&pf.statut==='Envoyée à Mecalux'?'<button class="btn o sm" data-act="pfBdcDlg" data-k="'+pfDocId(p.id,m)+'">Saisir le BDC</button>':'—')+'</td><td>'+pfCelluleFacture(pfDocId(p.id,m),pf)+'</td><td class="n" style="white-space:nowrap">'+pfBoutons(pfDocId(p.id,m),pf,true)+' <a class="btn o sm" href="#prefacture-'+pfDocId(p.id,m)+'">Ouvrir</a></td></tr>').join('')+'</tbody><tfoot><tr><td colspan="2">Total</td><td class="n">'+eur2(total)+'</td><td colspan="4"></td></tr></tfoot></table></div>':'<div class="empty">Aucune activité saisie en <span style="text-transform:capitalize">'+moisLabel(m)+'</span>. Les jours et frais se saisissent dans <a href="#saisie">Saisie mensuelle</a>.</div>')+'</section>';
+  h+='<section class="card">'+(rows.length?'<div class="scroll"><table class="tbl"><thead><tr><th>Client · projet</th><th class="n">Jours</th><th class="n">Montant HT</th><th>Statut</th><th>N° BDC</th><th>N° facture</th><th></th></tr></thead><tbody>'+rows.map(({p,L,pf,tot})=>'<tr><td style="font-weight:700">'+esc(p.client)+'<div class="small muted" style="font-weight:400">'+esc(p.nom)+'</div></td><td class="n">'+nf((pf&&pf.lignes||L).filter(l=>l.type==='prestation'&&l.unite==='j').reduce((x,l)=>x+num(l.qte),0))+'</td><td class="n" style="font-weight:700">'+eur2(tot)+'</td><td>'+pfStatusPill(pf)+(pf&&pf.lignes&&changed(pf,L)?' <span class="pill warn" title="Les saisies ont changé depuis que la préfacture a été figée">Saisies modifiées</span>':'')+'</td><td>'+(pf&&pf.bdc?esc(pf.bdc)+pfPiece(pf,'bdc','BDC '+pf.bdc):pf&&pf.statut==='Envoyée à Mecalux'?'<button class="btn o sm" data-act="pfBdcDlg" data-k="'+pfDocId(p.id,m)+'">Saisir le BDC</button>':'—')+'</td><td>'+pfCelluleFacture(pfDocId(p.id,m),pf)+'</td><td class="n" style="white-space:nowrap">'+pfBoutons(pfDocId(p.id,m),pf,true)+' <a class="btn o sm" href="#prefacture-'+pfDocId(p.id,m)+'">Ouvrir</a></td></tr>').join('')+'</tbody><tfoot><tr><td colspan="2">Total</td><td class="n">'+eur2(total)+'</td><td colspan="4"></td></tr></tfoot></table></div>':'<div class="empty">Aucune activité saisie en <span style="text-transform:capitalize">'+moisLabel(m)+'</span>. Les jours et frais se saisissent dans <a href="#saisie">Saisie mensuelle</a>.</div>')+'</section>';
   return h;
 }
 // ---------- préfactures du mois : tout télécharger / envoyer à des membres de l'équipe ----------
@@ -1197,7 +1228,7 @@ async function pfSynthesePdf(cles){const JS=await chargerJsPDF();const m=ui.pfMo
   doc.setFont('helvetica','normal');doc.setFontSize(9.5);doc.text(t('Pilotage équipe Mecalux · éditée le '+new Date().toLocaleDateString('fr-FR')),M,19);
   doc.setFont('helvetica','bold');doc.setFontSize(12);doc.text(t(moisLabel(m).replace(/^./,c=>c.toUpperCase())),W-M,12,{align:'right'});
   const T={j:0,p:0,b:0,f:0,tot:0};
-  const body=cles.map(k=>{const {p,pf,L,tot}=pfData(k);const j=L.filter(l=>l.type==='prestation').reduce((x,l)=>x+num(l.qte),0);const pr=totRub(L,'prestation'),ba=totRub(L,'bareme'),fr=totRub(L,'frais');
+  const body=cles.map(k=>{const {p,pf,L,tot}=pfData(k);const j=L.filter(l=>l.type==='prestation'&&l.unite==='j').reduce((x,l)=>x+num(l.qte),0);const pr=totRub(L,'prestation'),ba=totRub(L,'bareme'),fr=totRub(L,'frais');
     T.j+=j;T.p+=pr;T.b+=ba;T.f+=fr;T.tot+=tot;
     return[t(p.client),t(p.nom+(p.site?' ('+p.site+')':'')),t(nf(j)),E2(pr),E2(ba),E2(fr),E2(tot),t(pf&&pf.bdc||'-'),t(pf&&pf.numeroFacture||'-')]});
   const R={halign:'right'};
@@ -2619,6 +2650,10 @@ document.addEventListener('click',async e=>{
     case'spBdc':spBdcDlg(b.dataset.pid||'');break;
     case'spFact':spFactDlg(b.dataset.pid||'');break;
     case'spBdcJoindre':spBdcJoindre(b.dataset.b);break;
+    case'echNew':echDlg(b.dataset.id,'');break;
+    case'echEdit':echDlg(b.dataset.id,b.dataset.e);break;
+    case'echDel':{const p=byId('projets',b.dataset.id);if(!p)break;const E=Array.isArray(p.echeances)?p.echeances:[];const e=E.find(x=>x.id===b.dataset.e);if(!e)break;const pf=pfOf(p.id,e.mois);if(pf&&pf.statut!=='Brouillon'){toast('Échéance dans une préfacture '+pf.statut.toLowerCase()+' : suppression impossible.');break}
+      confirmBox('Supprimer l\'échéance « '+(e.libelle||eur2(num(e.montant)))+' » ('+moisLabel(e.mois)+') ?',async()=>{const ok=await save('projets',p.id,Object.assign({},p,{echeances:E.filter(x=>x.id!==e.id)}));if(ok)toast('Échéance supprimée')});break}
     case'spFactEdit':spFactEdit(b.dataset.f);break;
     case'spFactDel':{const f=b.dataset.f;confirmBox('Supprimer la facture '+f+' ? Les lignes et le BDC concernés repasseront « à facturer ».',()=>{const N=JSON.parse(JSON.stringify(S.passifSuivi||{}));if(N.factures)delete N.factures[f];Object.values(N.alloc||{}).forEach(a=>a.forEach(x=>{if(x.facture===f)delete x.facture}));(N.hors||[]).forEach(x=>{if(x.facture===f)delete x.facture});spSauver(N,'Facture '+f+' supprimée')});break}
     case'spXlsx':spExport();break;
