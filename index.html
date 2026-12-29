@@ -444,6 +444,8 @@ function toRow(c,id,obj){const row={id};const cols=TABLES[c];Object.keys(obj).fo
 const NUMS=['jours_mes','taux','depenses_perso','nb_lignes','total','tjm_vente','tjm_cout','distance_km','budget_montant','jours_prevus','tjm','jours','montant','total_frais','trajet','refac'];
 function fromRow(r){const o={};Object.keys(r).forEach(k=>{let v=r[k];if(v!=null&&typeof v!=='object'&&NUMS.includes(k))v=Number(v);if(v===null)v='';o[toCamel(k)]=v});return o}
 let sb=null,session=null,membre=null,estAdmin=false,monRole='',peutPleo=false,maRessource='',etatDemande='',authMsg='',channel=null;
+async function setPerso(f,v){if(apercu){apercuBloque();return false}const prev=S.frais[f.id];const maj=new Date().toISOString();S.frais[f.id]=Object.assign({},f,{perso:v,majLe:maj});
+  const {error}=await sb.from(TBL('frais')).update({perso:v,maj_le:maj}).eq('id',f.id);if(error){S.frais[f.id]=prev;handleErr(error);render();return false}return true}
 async function save(c,id,obj){
   if(apercu){apercuBloque();return false}
   obj=Object.assign({},obj);delete obj.id;obj.majLe=new Date().toISOString();
@@ -2715,7 +2717,7 @@ document.addEventListener('click',async e=>{
       const ok=await save('perdiem',rid+'_'+m,{ressourceId:rid,mois:m,joursMes:c.jours,taux:c.taux,depensesPerso:c.totPerso,montant:c.montant,detail:{parProjet:c.parProjet,perso:c.perso.map(f=>({id:f.id,date:f.date,marchand:libMarchand(f),montant:num(f.montant)}))},statut:'valide',valideLe:new Date().toISOString(),validePar:session&&session.user.email||''});
       if(ok)toast('Per diem de '+moisLabel(m)+' validé : '+eur2(c.montant));break}
     case'pdMasse':{const v=b.dataset.v==='1';const c=calculPerdiem(ui.pdRes,ui.pdMois);const cibles=c.dep.filter(f=>!!f.perso!==v);if(!cibles.length)break;
-      occupe((v?'Marquage':'Démarquage')+' : 0 / '+cibles.length+'…');let k=0;try{for(const f of cibles){occupeMsg((v?'Marquage':'Démarquage')+' : '+(++k)+' / '+cibles.length+'…');await save('frais',f.id,Object.assign({},f,{perso:v}))}}finally{libre()}
+      occupe((v?'Marquage':'Démarquage')+' : 0 / '+cibles.length+'…');let k=0;try{for(const f of cibles){occupeMsg((v?'Marquage':'Démarquage')+' : '+(++k)+' / '+cibles.length+'…');if(!await setPerso(f,v))break}}finally{libre()}
       toast(k+' dépense'+(k>1?'s':'')+(v?' marquée'+(k>1?'s':'')+' personnelle'+(k>1?'s':''):' démarquée'+(k>1?'s':'')));render();break}
     case'pdRouvrir':{const id=ui.pdRes+'_'+ui.pdMois;if(byId('perdiem',id)){await del('perdiem',id);toast('Validation annulée')}break}
     case'agendaSave':await enregistrerAgenda();break;
@@ -2856,7 +2858,7 @@ document.addEventListener('change',async e=>{
     render();return}
   if(t.dataset.agendafiltre!==undefined&&ui.agenda){ui.agenda.filtre=t.value;render();return}
   if(t.dataset.agrempl&&ui.agenda){ui.agenda.remplacer=t.checked;render();return}
-  if(t.dataset.pdperso){const f=byId('frais',t.dataset.pdperso);if(f){const ok=await save('frais',f.id,Object.assign({},f,{perso:t.checked}));if(!ok)t.checked=!t.checked;render()}return}
+  if(t.dataset.pdperso){const f=byId('frais',t.dataset.pdperso);if(f){const ok=await setPerso(f,t.checked);if(!ok)t.checked=!t.checked;render()}return}
   if(t.dataset.ressEmail){const em=t.dataset.ressEmail;const {error}=await sb.from('mecalux_equipe').update({ressource_id:t.value||null}).eq('email',em);if(error){handleErr(error);return}toast(em+' relié à '+((byId('ressources',t.value)||{}).nom||'aucune ressource'));chargerAcces();return}
   if(t.dataset.pscollab){await psAttribuerCollab(t.dataset.pscollab,t.value);return}
   if(t.dataset.psproj){await psAttribuer({[t.dataset.psproj]:t.value});return}
