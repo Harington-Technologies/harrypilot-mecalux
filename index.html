@@ -557,7 +557,8 @@ function verrouDroit(role,k){if(role==='admin')return true;if(k==='acces'||k==='
   if(k==='tableau-de-bord')return true;return null}
 function droit(role,k){const v=verrouDroit(role,k);if(v!==null)return v;const d=(S.droits||{})[role+'|'+k];return d===undefined?true:!!d}
 function rubriqueDe(k){return k==='facturation-tn'?'marges':k.startsWith('projet-')?'projets':k.startsWith('prefacture-')?'prefactures':k==='import-agenda'?'saisie':k}
-function routeAutorisee(k){if(MODE_DEV)return true;return droit(monRole,rubriqueDe(k))}
+const estIndepSoi=()=>!estAdmin&&monRole==='superuser'&&!!maRessource&&((ui.couts||{})[maRessource]||{}).facturation==='indep';
+function routeAutorisee(k){if(MODE_DEV)return true;if(k==='facturation-tn'&&estIndepSoi())return true;return droit(monRole,rubriqueDe(k))}
 const ROUTES=[
   ['tableau-de-bord','Tableau de bord','dash'],
   ['projets','Projets','proj'],
@@ -581,9 +582,10 @@ function route(){const h=(location.hash||'').slice(1);return h||'tableau-de-bord
 window.addEventListener('hashchange',()=>{render();document.getElementById('main').focus({preventScroll:true});window.scrollTo(0,0)});
 
 function renderMenu(){
+  if(dbState==='ok'&&!estAdmin&&monRole==='superuser'&&maRessource&&!ui.coutsCharge)chargerCouts();
   const r=route();const base=r.startsWith('projet-')?'projets':r.startsWith('prefacture-')?'prefactures':r;
   const pfAttente=list('prefactures').filter(p=>p.statut&&p.statut!=='Facturée'&&p.statut!=='Brouillon').length;
-  document.getElementById('menu').innerHTML=ROUTES.filter(([k])=>routeAutorisee(k)).map(([k,l,i])=>'<a href="#'+k+'"'+(base===k?' class="on" aria-current="page"':'')+'>'+ic(i)+l+(k==='prefactures'&&pfAttente?'<span class="badge">'+pfAttente+'</span>':'')+(k==='acces'&&ui.acces&&ui.acces.demandes.filter(x=>x.statut==='en_attente').length?'<span class="badge">'+ui.acces.demandes.filter(x=>x.statut==='en_attente').length+'</span>':'')+'</a>').join('');
+  document.getElementById('menu').innerHTML=ROUTES.filter(([k])=>routeAutorisee(k)).map(([k,l,i])=>'<a href="#'+k+'"'+(base===k?' class="on" aria-current="page"':'')+'>'+ic(i)+(k==='facturation-tn'&&!estAdmin?'Ma facture':l)+(k==='prefactures'&&pfAttente?'<span class="badge">'+pfAttente+'</span>':'')+(k==='acces'&&ui.acces&&ui.acces.demandes.filter(x=>x.statut==='en_attente').length?'<span class="badge">'+ui.acces.demandes.filter(x=>x.statut==='en_attente').length+'</span>':'')+'</a>').join('');
   const st={init:'Connexion…',loading:'Chargement des données…',ok:MODE_DEV?'Mode développement · sans connexion':'Données à jour',login:'Non connecté',refuse:'Accès non autorisé',erreur:'Erreur de connexion',config:'Configuration manquante'}[dbState]||'';
   const who=MODE_DEV?'':(session&&session.user?session.user.email:'');
   document.getElementById('sidebox').innerHTML='<span class="k">'+(who?'Connecté':'État')+'</span><span style="word-break:break-all">'+esc(who||st)+'</span>'+(who?'<span class="small">'+esc((ROLES[monRole]?ROLES[monRole]+' · ':'')+st)+'</span><div class="row" style="margin-top:4px"><button class="btn sm" style="background:transparent;color:#F3E6EC;border:1px solid #6B7FA3" data-act="pwd">Mot de passe</button><button class="btn sm" style="background:transparent;color:#F3E6EC;border:1px solid #6B7FA3" data-act="logout">Déconnexion</button></div>':'')+'<span class="k" style="margin-top:6px">Circuit de facturation</span><span>Préparation → Responsable ADV Harington → Responsable ADV Mecalux (BDC) → facture</span>';
@@ -1534,8 +1536,8 @@ function vPerdiem(){
     (c.dep.length?'<div class="scroll"><table class="tbl"><thead><tr><th>Date</th><th>Marchand</th><th>Catégorie</th><th>Projet</th><th class="n">Montant</th><th>Personnelle</th></tr></thead><tbody>'+c.dep.map(f=>{const p=byId('projets',f.projetId);return '<tr'+(f.perso?' style="background:#FBF0F4"':'')+'><td>'+dateFr(f.date)+'</td><td>'+esc(libMarchand(f))+'</td><td class="small">'+esc(f.categorie||'')+'</td><td class="small">'+esc(p?libProjet(p):'')+'</td><td class="n">'+eur2(num(f.montant))+'</td><td><label class="row small" style="font-weight:600"><input type="checkbox" data-pdperso="'+f.id+'"'+(f.perso?' checked':'')+'> Personnelle</label></td></tr>'}).join('')+'</tbody></table></div>':'<div class="empty">Aucune dépense Pleo écartée ce mois-ci pour '+esc(r.nom)+'.</div>')+'</section>';
   return h}
 /* ---------- marges : facturé − coût des jours − frais réels − per diem (administrateurs seulement) ---------- */
-async function chargerCouts(){if(ui.coutsCharge||!estAdmin)return;ui.coutsCharge=true;
-  try{const [a,b]=await Promise.all([sb.from('mecalux_couts').select('*'),sb.from('mecalux_couts_params').select('*').eq('id',1).maybeSingle()]);if(a.error)throw a.error;
+async function chargerCouts(){if(ui.coutsCharge||!(estAdmin||(monRole==='superuser'&&maRessource)))return;ui.coutsCharge=true;
+  try{const [a,b]=await Promise.all([sb.from('mecalux_couts').select('*'),estAdmin?sb.from('mecalux_couts_params').select('*').eq('id',1).maybeSingle():Promise.resolve({data:null})]);if(a.error)throw a.error;
     ui.couts=Object.fromEntries((a.data||[]).map(x=>[x.ressource_id,x]));ui.cparams=b.data||{coef:2,mois:13,avantages_tnd:3120,jours:218,taux:3.36}}
   catch(e){ui.coutsErr=e.message||String(e)}render()}
 const vide=v=>v==null||v==='';
@@ -1559,7 +1561,7 @@ function marges(m){const R={};const res={};const manque=new Set();
 /* ---------- Préfactures Move OS (par projet) et factures des indépendants ----------
    Move OS : jours d'activité au tarif Move OS, R&D au coût salarial, congés non facturés.
    Indépendants : tous les jours d'activité et de R&D à leur coût journalier, congés non facturés. */
-function ftCalc(m){const C=ui.couts||{};const move={},indep={},rdM={},conges={},manque=new Set();
+function ftCalc(m){const C=estAdmin?(ui.couts||{}):Object.fromEntries(Object.entries(ui.couts||{}).filter(([rid,c])=>rid===maRessource&&c.facturation==='indep'));const move={},indep={},rdM={},conges={},manque=new Set();
   list('calendrier').filter(c=>c.mois===m&&c.jours).forEach(c=>{const k=C[c.ressourceId];if(!k||!k.facturation)return;const fin=k.facturation_fin||'';const rid=c.ressourceId;
     entJ(c.jours).forEach(([iso,v])=>{if(fin&&iso>fin)return;const x=pj(v);if(!x||!TYPES_J[x.t])return;
       if(x.t==='conge'){conges[rid]=(conges[rid]||0)+x.q;return}
@@ -1577,7 +1579,7 @@ function ftCalc(m){const C=ui.couts||{};const move={},indep={},rdM={},conges={},
   return {proj,rd,ind,conges,manque:[...manque],pdNonVal}}
 const ftNomR=rid=>{const r=byId('ressources',rid)||{};return (r.code?r.code+' · ':'')+(r.nom||rid)};
 const ftNomP=pid=>pid==='RD'?'R&D':pid?libProjet(byId('projets',pid)||{nom:pid}):'Sans projet';
-function vFactTn(){const T0=head('Administration','Factures Move OS et indépendants');if(!estAdmin)return T0+'<div class="empty">Réservé aux administrateurs.</div>';
+function vFactTn(){if(!estAdmin)return vMaFacture();const T0=head('Administration','Factures Move OS et indépendants');
   if(!ui.couts){chargerCouts();return T0+(ui.coutsErr?'<div class="empty">Coûts illisibles : '+esc(ui.coutsErr)+'</div>':'<div class="empty">Chargement des coûts…</div>')}
   const m=ui.ftMois||(ui.ftMois=moisPrecedent());const X=ftCalc(m);const totMove=X.proj.reduce((a,g)=>a+g.tot,0)+X.rd.tot,totInd=X.ind.reduce((a,g)=>a+g.tot,0);
   let h=head('Administration','Factures Move OS et indépendants','<button class="btn o" data-act="ftPdf">PDF (zip)</button><button class="btn o" data-act="ftXlsx">Export Excel</button>');
@@ -1592,6 +1594,18 @@ function vFactTn(){const T0=head('Administration','Factures Move OS et indépend
   h+='<section class="card"><h2 style="margin:0 0 8px">Factures des indépendants → Harington</h2>'+(X.ind.length?X.ind.map(g=>'<h3 style="margin:14px 0 4px">'+esc(ftNomR(g.rid))+' <span class="small muted" style="font-weight:400">· '+nf(g.j)+' j · '+eur2(g.lignes[0]?g.lignes[0].pu:0)+' / jour</span></h3><div class="scroll"><table class="tbl"><thead><tr><th>Projet</th><th class="n">Jours</th><th class="n">Prix / jour</th><th class="n">Montant HT</th></tr></thead><tbody>'+g.lignes.map(l=>(l.j?'<tr><td>'+esc(ftNomP(l.pid))+'</td><td class="n">'+nf(l.j)+'</td><td class="n">'+eur2(l.pu)+'</td><td class="n" style="font-weight:700">'+eur2(l.m)+'</td></tr>':'')+(l.pd?'<tr><td style="padding-left:22px;color:var(--muted)">Per diem · '+esc(ftNomP(l.pid))+'</td><td></td><td></td><td class="n" style="font-weight:700">'+eur2(l.pd)+'</td></tr>':'')).join('')+'<tr style="font-weight:800;background:#F3F5F8"><td>Total'+(g.pd?' <span class="small muted" style="font-weight:400">dont per diem '+eur2(g.pd)+'</span>':'')+'</td><td class="n">'+nf(g.j)+'</td><td></td><td class="n">'+eur2(g.tot)+'</td></tr></tbody></table></div>').join(''):'<div class="empty">Aucun jour d\'indépendant ce mois.</div>')+'</section>';
   const cg=Object.entries(X.conges);if(cg.length)h+='<p class="small muted">Congés non facturés : '+cg.map(([r,j])=>esc(ftNomR(r))+' '+nf(j)+' j').join(' · ')+'</p>';
   return h}
+function vMaFacture(){const T0=head('Indépendant','Ma facture');
+  if(!ui.couts)return T0+(ui.coutsErr?'<div class="empty">Tarif illisible : '+esc(ui.coutsErr)+'</div>':'<div class="empty">Chargement…</div>');
+  if(!estIndepSoi())return T0+'<div class="empty">Aucune facture d\'indépendant n\'est rattachée à votre compte.</div>';
+  const m=ui.ftMois||(ui.ftMois=moisPrecedent());const X=ftCalc(m);const g=X.ind.find(x=>x.rid===maRessource);
+  let h=head('Indépendant','Ma facture','<button class="btn o" data-act="ftPdf">Télécharger le PDF</button>');
+  h+='<div class="filters"><label class="f">Mois<input type="month" data-ui="ftMois" value="'+m+'"></label><div class="note i small" style="flex:1;min-width:280px">Préparation de votre facture à Harington pour '+esc(moisLabel(m))+' : vos jours d\'activité et de R&amp;D à votre tarif journalier, détaillés par projet, plus votre per diem. Les congés ne sont pas facturés.</div></div>';
+  if(X.pdNonVal.includes(maRessource))h+='<div class="note small" style="margin-bottom:12px;background:#FFF6E5;border-color:#F0C36D">Votre per diem de ce mois n\'est <b>pas encore validé</b> : le montant affiché est calculé depuis la page <a href="#perdiem">Per diem</a>. Validez-le avant d\'émettre la facture.</div>';
+  if(!g)return h+'<div class="empty">Aucun jour à facturer ce mois.</div>';
+  h+='<section class="kpis">'+kpi('Total HT',eur2(g.tot),moisLabel(m))+kpi('Jours',nf(g.j)+' j',eur2(g.lignes[0]?g.lignes[0].pu:0)+' / jour')+kpi('Per diem',eur2(g.pd),g.pd?'inclus dans le total':'aucun')+'</section>';
+  h+='<section class="card"><div class="scroll"><table class="tbl"><thead><tr><th>Projet</th><th class="n">Jours</th><th class="n">Prix / jour</th><th class="n">Montant HT</th></tr></thead><tbody>'+g.lignes.map(l=>(l.j?'<tr><td>'+esc(ftNomP(l.pid))+'</td><td class="n">'+nf(l.j)+'</td><td class="n">'+eur2(l.pu)+'</td><td class="n" style="font-weight:700">'+eur2(l.m)+'</td></tr>':'')+(l.pd?'<tr><td style="padding-left:22px;color:var(--muted)">Per diem · '+esc(ftNomP(l.pid))+'</td><td></td><td></td><td class="n" style="font-weight:700">'+eur2(l.pd)+'</td></tr>':'')).join('')+'<tr style="font-weight:800;background:#F3F5F8"><td>Total</td><td class="n">'+nf(g.j)+'</td><td></td><td class="n">'+eur2(g.tot)+'</td></tr></tbody></table></div></section>';
+  const cg=X.conges[maRessource];if(cg)h+='<p class="small muted">Congés non facturés : '+nf(cg)+' j</p>';
+  return h}
 async function ftPdf(){const m=ui.ftMois;const X=ftCalc(m);let JS;try{JS=await chargerJsPDF()}catch(e){toast(e.message);return}
   const t=v=>String(v==null?'':v).replace(/[\u00a0\u202f]/g,' ');const E2=v=>t(eur2(v));const NAVY=[33,50,78],PLUM=[120,78,97],MUTED=[74,84,104];const sorties=[];const ml=moisLabel(m);
   const doc1=(titre,emetteur,sous,head,body,tot,nom)=>{const doc=new JS({unit:'mm',format:'a4'});const W=210,M=14;doc.setFillColor(...NAVY);doc.rect(0,0,W,28,'F');doc.setTextColor(255);doc.setFont('helvetica','bold');doc.setFontSize(16);doc.text(t(titre),M,13);doc.setFont('helvetica','normal');doc.setFontSize(9.5);doc.text(t(emetteur+' → Harington Technologies · '+ml),M,21);
@@ -1604,6 +1618,7 @@ async function ftPdf(){const m=ui.ftMois;const X=ftCalc(m);let JS;try{JS=await c
   X.ind.forEach(g=>{const r=byId('ressources',g.rid)||{};doc1('Préfacture · indépendant',r.nom||'',r.nom||'',['Projet','Jours','Prix / jour HT','Montant HT'],g.lignes.flatMap(l=>(l.j?[[ftNomP(l.pid),nf(l.j),eur2(l.pu),eur2(l.m)]]:[]).concat(l.pd?[['   Per diem · '+ftNomP(l.pid),'','',eur2(l.pd)]]:[])),g.tot,'Independant_'+(r.nom||g.rid))});
   if(!sorties.length){toast('Rien à facturer ce mois.');return}
   const dl=(b,n)=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=n;document.body.appendChild(a);a.click();a.remove()};
+  if(!estAdmin){dl(sorties[0].blob,sorties[0].nom);return}
   const Z=await chargerJSZip();const z=new Z();sorties.forEach(o=>z.file(o.nom,o.blob));dl(await z.generateAsync({type:'blob'}),'Factures_MoveOS_independants_'+m+'.zip');toast(sorties.length+' documents téléchargés')}
 async function ftXlsx(){const m=ui.ftMois;const X=ftCalc(m);let EX;try{if(!window.ExcelJS)await chargerScript('https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js');EX=window.ExcelJS}catch(e){toast('Export indisponible');return}
   const wb=new EX.Workbook();const ws=wb.addWorksheet('Détail');ws.columns=[{header:'Émetteur',width:16},{header:'Préfacture',width:34},{header:'Collaborateur',width:28},{header:'Projet',width:34},{header:'Jours',width:8},{header:'Prix / jour HT',width:14},{header:'Montant HT',width:14}];
