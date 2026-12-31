@@ -132,6 +132,8 @@ dialog::backdrop{background:rgba(33,50,78,.45)}
 .cb.bset{border-style:solid}
 .cb.demi{color:var(--navy)!important;text-align:right;padding-right:3px;font-size:10px}
 .cb.t-dev.demi{background:linear-gradient(90deg,#435B7B 50%,#fff 50%)}.cb.t-mes.demi{background:linear-gradient(90deg,#C187A1 50%,#fff 50%)}
+.t-mn,.sw.t-mn{background:#5B3E57;color:#fff;border-color:#5B3E57}
+.t-mn.demi{background:linear-gradient(90deg,#5B3E57 50%,#fff 50%);color:#21324E}
 .cb.t-depl.demi{background:linear-gradient(90deg,#1F6F78 50%,#fff 50%)}.cb.t-rd.demi{background:linear-gradient(90deg,#8A5A00 50%,#fff 50%)}.cb.t-conge.demi{background:linear-gradient(90deg,#2E6B4F 50%,#fff 50%)}
 .cal tr.rt th.cn{vertical-align:middle}
 .cal th.cn.lb{font-size:11.5px;font-weight:600;color:var(--muted);padding-left:12px;vertical-align:top;padding-top:3px}
@@ -183,7 +185,7 @@ const DEFAULT_REGLES={
   estimations:{carburantKm:0.12,peageKm:0.07,carburantJourSite:10,trainAR:150,avionAR:350},
   seuilJourneeKm:80, nuitsParSemaine:4, nuitsDepart:1, nuitsArrivee:2,
   trajetFacture:false, trajetCoef:0.5,
-  margeFrais:0, fraisRefacturablesParDefaut:true, majSamedi:150, majDimFerie:200, voitureHarington:45, perDiemSuper:70
+  margeFrais:0, fraisRefacturablesParDefaut:true, majSamedi:150, majDimFerie:200, majNuit:150, voitureHarington:45, perDiemSuper:70
 };
 const CAS={
   journee:{nom:'Déplacement à la journée',desc:'Retour au domicile chaque soir, pas d\'hôtel.'},
@@ -292,14 +294,15 @@ function projStats(pid){
 }
 /* jours facturés au TJM, avec majoration samedi / dimanche et férié (à partir du calendrier quand il existe) */
 function prestationLignes(pid,rid,mois){const out=[];if(estForfait(byId('projets',pid)))return out; // forfait : les jours servent au CRA, la facturation se fait par échéance
-const R=S.regles;const kS=num(R.majSamedi||150)/100,kD=num(R.majDimFerie||200)/100;
+const R=S.regles;const kS=num(R.majSamedi||150)/100,kD=num(R.majDimFerie||200)/100,kN=num(R.majNuit||150)/100;
   const c=list('calendrier').find(x=>x.projetId===pid&&x.ressourceId===rid&&x.mois===mois&&x.jours&&Object.keys(x.jours).length);
-  const lib=ph=>ph==='mes'?'Mise en service sur site':ph==='pil'?'Pilotage':ph==='pmo'?'PMO':ph==='hyp'?'Hypercare':ph==='form'?'Formation Mecalux':ph==='formh'?'Formation Harington':'Développement';
-  if(c){const info={};joursMois(mois).forEach(j=>info[j.iso]=j);const PH=['dev','mes','pil','pmo','hyp','form','formh'];const b={};
+  const lib=ph=>ph==='mes'?'Mise en service sur site':ph==='mn'?'Mise en service de nuit':ph==='pil'?'Pilotage':ph==='pmo'?'PMO':ph==='hyp'?'Hypercare':ph==='form'?'Formation Mecalux':ph==='formh'?'Formation Harington':'Développement';
+  if(c){const info={};joursMois(mois).forEach(j=>info[j.iso]=j);const PH=['dev','mes','mn','pil','pmo','hyp','form','formh'];const b={};
     // formation Harington : toujours une journée simple, même le samedi, le dimanche ou un jour férié
-    entJ(c.jours).forEach(([iso,v])=>{const x=pj(v),j=info[iso];if(x&&x.t==='devfr')x.t='dev';if(!x||!j||!PH.includes(x.t))return;const tj=tjmFor(pid,rid,x.t==='formh'?'form':x.t,iso);const k=x.t+'|'+tj;const q=b[k]=b[k]||{ph:x.t,tj,n:0,sam:0,dim:0};q[x.t==='formh'?'n':j.ferie||j.w===0?'dim':j.w===6?'sam':'n']+=x.q});
+    entJ(c.jours).forEach(([iso,v])=>{const x=pj(v),j=info[iso];if(x&&x.t==='devfr')x.t='dev';if(!x||!j||!PH.includes(x.t))return;const tj=tjmFor(pid,rid,x.t==='formh'?'form':x.t==='mn'?'mes':x.t,iso);const k=x.t+'|'+tj;const q=b[k]=b[k]||{ph:x.t,tj,n:0,sam:0,dim:0};q[x.t==='formh'?'n':j.ferie||j.w===0?'dim':j.w===6?'sam':'n']+=x.q});
     const plusieurs={};Object.values(b).forEach(q=>plusieurs[q.ph]=(plusieurs[q.ph]||0)+1);
     Object.values(b).sort((x,y)=>PH.indexOf(x.ph)-PH.indexOf(y.ph)||x.tj-y.tj).forEach(q=>{const tj=q.tj,L=lib(q.ph)+(plusieurs[q.ph]>1?' · TJM '+eur(tj):'');
+      if(q.ph==='mn'){[['n',kN,''],['sam',Math.max(kN,kS),' · samedi'],['dim',Math.max(kN,kD),' · dimanche et jours fériés']].forEach(([f,k,suf])=>{if(q[f])out.push({type:'prestation',libelle:L+suf+' ('+nf(k*100)+' %)',qte:q[f],unite:'j',pu:tj*k,montant:q[f]*tj*k})});return}
       if(q.n)out.push({type:'prestation',libelle:L,qte:q.n,unite:'j',pu:tj,montant:q.n*tj});
       if(q.sam)out.push({type:'prestation',libelle:L+' · samedi ('+nf(kS*100)+' %)',qte:q.sam,unite:'j',pu:tj*kS,montant:q.sam*tj*kS});
       if(q.dim)out.push({type:'prestation',libelle:L+' · dimanche et jours fériés ('+nf(kD*100)+' %)',qte:q.dim,unite:'j',pu:tj*kD,montant:q.dim*tj*kD})});
@@ -910,7 +913,7 @@ function vPlanning(){
   const arr=v=>Math.round(v*2)/2;
   function charge(r,m){if(r.dateFin&&r.dateFin<m+'-01')return null;const ouv=joursOuvres(m).n;
     const cs=list('calendrier').filter(c=>c.ressourceId===r.id&&c.mois===m&&c.jours&&Object.keys(c.jours).length);
-    if(cs.length){const o={src:'saisi',trav:0,depl:0,conge:0,rd:0,ouv,projets:{}};cs.forEach(c=>{valsJ(c.jours).forEach(v=>{const x=pj(v);if(!x)return;const k=x.t==='dev'||x.t==='devfr'||x.t==='mes'||x.t==='pil'||x.t==='pmo'||x.t==='hyp'||x.t==='form'||x.t==='formh'?'trav':x.t;if(o[k]!=null)o[k]+=x.q;if(k==='trav')o.projets[c.projetId]=(o.projets[c.projetId]||0)+x.q})});return o}
+    if(cs.length){const o={src:'saisi',trav:0,depl:0,conge:0,rd:0,ouv,projets:{}};cs.forEach(c=>{valsJ(c.jours).forEach(v=>{const x=pj(v);if(!x)return;const k=x.t==='dev'||x.t==='devfr'||x.t==='mes'||x.t==='mn'||x.t==='pil'||x.t==='pmo'||x.t==='hyp'||x.t==='form'||x.t==='formh'?'trav':x.t;if(o[k]!=null)o[k]+=x.q;if(k==='trav')o.projets[c.projetId]=(o.projets[c.projetId]||0)+x.q})});return o}
     const l=load[r.id+'|'+m];const trav=l?arr(l.j):0;return {src:'prevu',trav,depl:0,conge:0,rd:Math.max(0,ouv-trav),ouv,projets:l?l.projets:{}}}
   function cellule(o){if(!o)return '<td class="n muted" title="Hors effectif">—</td>';const tot=CAT.reduce((x,c)=>x+o[c[0]],0);const base=Math.max(o.ouv,tot)||1;
     const tip=(o.src==='saisi'?'Saisi au calendrier':'Prévisionnel (affectations)')+' · '+o.ouv+' j ouvrés\n'+CAT.filter(c=>o[c[0]]).map(c=>c[1]+' : '+nf(o[c[0]])+' j').join('\n')+(Object.keys(o.projets).length?'\nProjets : '+Object.entries(o.projets).map(([id,j])=>{const p=byId('projets',id);return (p?p.client:'?')+' ('+nf(arr(j))+' j)'}).join(', '):'');
@@ -1027,7 +1030,7 @@ async function moisComplet(pid,rid,m,coche){const je=joursEffectifs(m);
   else{await setJours(pid,rid,m,'dev',0);await setJours(pid,rid,m,'mes',0)}}
 
 /* ---------- calendrier jour par jour ---------- */
-const TYPES_J={dev:{c:'DT',nom:'Développement TN',court:'Dév. TN'},devfr:{c:'DF',nom:'Développement FR',court:'Dév. FR'},mes:{c:'M',nom:'Mise en service',court:'MES'},pil:{c:'P',nom:'Pilotage',court:'Pilot.',techLead:true},pmo:{c:'PM',nom:'PMO',court:'PMO'},hyp:{c:'H',nom:'Hypercare',court:'Hyper.'},form:{c:'FM',nom:'Formation Mecalux',court:'Form. M'},formh:{c:'FH',nom:'Formation Harington',court:'Form. H'},depl:{c:'DP',nom:'Déplacement',court:'Dépl.',nonTravaille:true},rd:{c:'R',nom:'R&D',court:'R&D',nonTravaille:true,sansBareme:true},conge:{c:'C',nom:'Congés',court:'Congés',nonTravaille:true,sansBareme:true},tps:{c:'TP',nom:'Temps perdu sur site',court:'Tps perdu',forfait:true},crq:{c:'CR',nom:'Change request',court:'CR',forfait:true}};
+const TYPES_J={dev:{c:'DT',nom:'Développement TN',court:'Dév. TN'},devfr:{c:'DF',nom:'Développement FR',court:'Dév. FR'},mes:{c:'M',nom:'Mise en service',court:'MES'},mn:{c:'MN',nom:'Mise en service de nuit',court:'MES nuit'},pil:{c:'P',nom:'Pilotage',court:'Pilot.',techLead:true},pmo:{c:'PM',nom:'PMO',court:'PMO'},hyp:{c:'H',nom:'Hypercare',court:'Hyper.'},form:{c:'FM',nom:'Formation Mecalux',court:'Form. M'},formh:{c:'FH',nom:'Formation Harington',court:'Form. H'},depl:{c:'DP',nom:'Déplacement',court:'Dépl.',nonTravaille:true},rd:{c:'R',nom:'R&D',court:'R&D',nonTravaille:true,sansBareme:true},conge:{c:'C',nom:'Congés',court:'Congés',nonTravaille:true,sansBareme:true},tps:{c:'TP',nom:'Temps perdu sur site',court:'Tps perdu',forfait:true},crq:{c:'CR',nom:'Change request',court:'CR',forfait:true}};
 const totalTravaille=rs=>Object.keys(TYPES_J).filter(k=>!TYPES_J[k].nonTravaille).reduce((x,k)=>x+rs[k].total,0);
 /* barème de frais du jour (montants selon le pays du collaborateur, cf. Règles de frais) */
 /* les 3 barèmes Mecalux (montants repris de la page Règles de frais) */
@@ -1051,7 +1054,7 @@ function calId(pid,rid,m){return [pid,rid,m].join('_')}
 // calendrier « Congés et R&D » : hors projet, un par collaborateur et par mois
 const HORS='HORS',TYPES_HORS=['conge','rd'];
 // projets au forfait : Dév., mise en service, temps perdu sur site, change request (facturés par échéance, pas au jour)
-const TYPES_FORFAIT=['dev','devfr','mes','tps','crq'];
+const TYPES_FORFAIT=['dev','devfr','mes','mn','tps','crq'];
 const typesSaisie=pid=>pid===HORS?TYPES_HORS.slice():estForfait(byId('projets',pid))?TYPES_FORFAIT.slice():Object.keys(TYPES_J).filter(k=>!TYPES_HORS.includes(k)&&!TYPES_J[k].forfait);
 function joursHors(rid,m){const k=calId(HORS,rid,m);return (ui.draft&&ui.draft[k])||((calOf(HORS,rid,m)||{}).jours)||{}}
 function calOf(pid,rid,m){return byId('calendrier',calId(pid,rid,m))}
@@ -1071,7 +1074,7 @@ function resumeJours(jours,m){const info={};joursMois(m).forEach(j=>info[j.iso]=
   entJ(jours||{}).forEach(([iso,v])=>{const j=info[iso],x=pj(v);if(!j||!x||!r[x.t])return;r[x.t][j.ferie?'ferie':j.we?'we':'ouvre']+=x.q;r[x.t].total+=x.q});return r}
 /* jours non travaillés (pas de TJM) : déplacement, R&D, congés ; barème possible le jour de déplacement, jamais en R&D ni en congés */
 // barème de frais : jours de mise en service, de déplacement, de développement FR, d'hypercare ou de formation (Mecalux ou Harington)
-const TYPES_BAREME=['mes','depl','devfr','form','formh','hyp','tps','crq']; // le développement FR peut porter un barème, pas le développement TN
+const TYPES_BAREME=['mes','mn','depl','devfr','form','formh','hyp','tps','crq']; // le développement FR peut porter un barème, pas le développement TN
 function baremeCompte(iso,jours){return pjs((jours||{})[iso]).some(x=>TYPES_BAREME.includes(x.t))}
 function resumeBaremes(baremes,jours){const n={};let tot=0,reel=0;Object.entries(baremes||{}).forEach(([iso,b])=>{if(!BAREMES_J[b]||!baremeCompte(iso,jours))return;n[b]=(n[b]||0)+1;const x=montantBareme(b);tot+=x.v;if(x.reel)reel++});return {n,montant:tot,nuitsReel:reel}}
 let paint=null;
@@ -1087,7 +1090,7 @@ const SANS_HOTEL=['pil','dev','devfr']; // hôtel au réel : ni pilotage ni dév
 function joursLocationCal(pid,rid,m){const c=calOf(pid,rid,m);if(!c||!c.jours)return 0;return valsJ(c.jours).reduce((x,v)=>{const j=pj(v);return x+(j&&TYPES_J[j.t]&&!SANS_HEBERGEMENT.includes(j.t)&&(!TYPES_J[j.t].nonTravaille||j.t==='depl')&&j.q>0?1:0)},0)}
 function joursTravHorsPil(pid,rid,m,exclus){exclus=exclus||SANS_HEBERGEMENT;const c=calOf(pid,rid,m);if(!c||!c.jours)return 0;return valsJ(c.jours).reduce((x,v)=>{const j=pj(v);return x+(j&&TYPES_J[j.t]&&!TYPES_J[j.t].nonTravaille&&!exclus.includes(j.t)?j.q:0)},0)}
 // frais par jour : décompte du calendrier par type de journée ; on choisit les types à retenir (par défaut selon la catégorie)
-function typesJoursDefaut(cat){if(cat==='Hôtel (au réel)')return ['mes','pmo','hyp','form','formh','depl'];if(cat==='Location voiture')return ['dev','devfr','mes','pmo','hyp','form','formh','depl'];return Object.keys(TYPES_J).filter(k=>!TYPES_J[k].nonTravaille)}
+function typesJoursDefaut(cat){if(cat==='Hôtel (au réel)')return ['mes','mn','pmo','hyp','form','formh','depl'];if(cat==='Location voiture')return ['dev','devfr','mes','mn','pmo','hyp','form','formh','depl'];return Object.keys(TYPES_J).filter(k=>!TYPES_J[k].nonTravaille)}
 function decompteCal(pid,rid,m,cat){const c=calOf(pid,rid,m);const o={};if(!c||!c.jours)return o;const entier=cat==='Location voiture';valsJ(c.jours).forEach(v=>{const j=pj(v);if(!j||!TYPES_J[j.t]||!(j.q>0))return;o[j.t]=(o[j.t]||0)+(entier?1:j.q)});return o}
 function joursFraisCal(pid,rid,m,cat,types){const D=decompteCal(pid,rid,m,cat);const T=Array.isArray(types)&&types.length?types:typesJoursDefaut(cat);return T.reduce((x,t)=>x+(D[t]||0),0)}
 function joursTravCal(pid,rid,m){const c=calOf(pid,rid,m);if(!c||!c.jours)return 0;return valsJ(c.jours).reduce((x,v)=>{const j=pj(v);return x+(j&&TYPES_J[j.t]&&!TYPES_J[j.t].nonTravaille?j.q:0)},0)}
@@ -1509,7 +1512,7 @@ async function enregistrerAgenda(){const A=ui.agenda;if(!A)return;const ok=A.lig
 /* ---------- per diem des super users (Tech lead) ---------- */
 // Montant à facturer = jours de mise en service et de déplacement du mois × taux − dépenses Pleo classées personnelles
 function calculPerdiem(rid,m){const taux=num(S.regles.perDiemSuper)||70;const parProjet={},detailJ={};let jours=0;
-  list('calendrier').filter(c=>c.ressourceId===rid&&c.mois===m&&c.jours).forEach(c=>valsJ(c.jours).forEach(v=>{const x=pj(v);if(x&&(x.t==='mes'||x.t==='depl')){jours+=x.q;parProjet[c.projetId]=(parProjet[c.projetId]||0)+x.q;const d=detailJ[c.projetId]=detailJ[c.projetId]||{mes:0,depl:0};d[x.t]+=x.q}}));
+  list('calendrier').filter(c=>c.ressourceId===rid&&c.mois===m&&c.jours).forEach(c=>valsJ(c.jours).forEach(v=>{const x=pj(v);if(x&&(x.t==='mes'||x.t==='mn'||x.t==='depl')){jours+=x.q;parProjet[c.projetId]=(parProjet[c.projetId]||0)+x.q;const d=detailJ[c.projetId]=detailJ[c.projetId]||{mes:0,depl:0};d[x.t==='mn'?'mes':x.t]+=x.q}}));
   // seules les dépenses Pleo écartées (non refacturées à Mecalux) peuvent être des dépenses personnelles
   const dep=list('frais').filter(f=>f.ressourceId===rid&&f.mois===m&&(f.source==='pleo'||f.pleoRef)&&f.statut==='ecarte').sort((a,b)=>(a.date||'').localeCompare(b.date||''));
   const perso=dep.filter(f=>f.perso);const totPerso=Math.round(perso.reduce((t,f)=>t+num(f.montant),0)*100)/100;
@@ -2065,7 +2068,7 @@ function restitution(m,seulVisibles){
   cal.forEach(c=>{const p=byId('projets',c.projetId);if(!p&&c.projetId!==HORS)return;const r=byId('ressources',c.ressourceId);if(!r)return;
     entJ(c.jours||{}).forEach(([iso,v])=>{const x=pj(v);if(!x)return;
       if(x.t==='devfr')x.t='dev';if(x.t==='formh')x.t='form';
-      if(x.t==='dev'||x.t==='mes'||x.t==='pil'||x.t==='pmo'||x.t==='hyp'||x.t==='form'){if(!p)return;if(seulVisibles&&!p.visibleMecalux)return;const P=projets[p.id]=projets[p.id]||{p,res:{}};const L=P.res[r.id]=P.res[r.id]||{r,dev:0,mes:0,pil:0,pmo:0,hyp:0,form:0};L[x.t]+=x.q}
+      if(x.t==='dev'||x.t==='mes'||x.t==='mn'||x.t==='pil'||x.t==='pmo'||x.t==='hyp'||x.t==='form'){if(!p)return;if(seulVisibles&&!p.visibleMecalux)return;const P=projets[p.id]=projets[p.id]||{p,res:{}};const L=P.res[r.id]=P.res[r.id]||{r,dev:0,mes:0,pil:0,pmo:0,hyp:0,form:0};L[x.t==='mn'?'mes':x.t]+=x.q}
       else if(x.t==='rd'||x.t==='conge'){const A=autres[x.t][r.id]=autres[x.t][r.id]||{r,j:{}};A.j[iso]=Math.max(A.j[iso]||0,x.q)}})});
   const tri=(a,b)=>a.r.nom.localeCompare(b.r.nom);
   const blocs=Object.values(projets).sort((a,b)=>libProjet(a.p).localeCompare(libProjet(b.p))).map(P=>{const lignes=Object.values(P.res).filter(l=>l.dev+l.mes+l.pil+l.pmo+l.hyp+l.form>0).sort(tri);
@@ -2163,7 +2166,7 @@ function vRegles(){
   h+='<div class="grid2"><section class="card"><h2>Calculateur de frais : estimation avant départ</h2><p class="small muted" style="margin:0">Ces valeurs servent <b>uniquement</b> à la page « Calculateur de frais », pour chiffrer un déplacement à l\'avance. Elles n\'ont aucun effet sur la saisie mensuelle ni sur les préfactures, où carburant, péages et billets sont pris au réel.</p><div class="formgrid">'+
     e('carburantKm','Carburant sur le trajet','€/km','coût moyen par km parcouru')+e('peageKm','Péages','€/km','coût moyen par km d\'autoroute')+e('carburantJourSite','Carburant sur place','€/jour','avec une voiture de location')+e('trainAR','Train aller-retour','€')+e('avionAR','Avion aller-retour','€')+
     f('nuitsParSemaine','Nuits par semaine','nuits','1','si retour au domicile le week-end')+f('seuilJourneeKm','Alerte « aller-retour dans la journée »','km','1','au-delà de cette distance')+'</div>'+f('nuitsDepart','Nuits en plus au départ','nuit(s)','1','par aller-retour')+f('nuitsArrivee','Nuits en plus à l\'arrivée','nuit(s)','1','par aller-retour')+cb('trajetFacture','Ajouter le temps de trajet au chiffrage')+f('trajetCoef','Temps de trajet par aller-retour','jour','0.25')+'</section>';
-  h+='<section class="card"><h2>Préfacture et saisie</h2><p class="small muted" style="margin:0">Ces réglages s\'appliquent aux préfactures et à la saisie des dépenses.</p><div class="formgrid">'+f('margeFrais','Frais de gestion ajoutés aux frais refacturés','%','0.5','0 % = refacturation à l\'euro près (barème et frais réels)')+f('voitureHarington','Voiture Harington mise à disposition','€/jour','1','prix par jour travaillé proposé par défaut')+f('majSamedi','Samedi travaillé','% du TJM','1','Développement et mise en service')+f('majDimFerie','Dimanche et jour férié travaillés','% du TJM','1','un férié tombant un samedi compte à ce taux')+f('perDiemSuper','Per diem des super users','€/jour MES','1','par jour de mise en service, moins les dépenses Pleo personnelles')+'</div>'+cb('fraisRefacturablesParDefaut','Une dépense ajoutée à la main est « refacturable » par défaut')+'</section></div>';
+  h+='<section class="card"><h2>Préfacture et saisie</h2><p class="small muted" style="margin:0">Ces réglages s\'appliquent aux préfactures et à la saisie des dépenses.</p><div class="formgrid">'+f('margeFrais','Frais de gestion ajoutés aux frais refacturés','%','0.5','0 % = refacturation à l\'euro près (barème et frais réels)')+f('voitureHarington','Voiture Harington mise à disposition','€/jour','1','prix par jour travaillé proposé par défaut')+f('majSamedi','Samedi travaillé','% du TJM','1','Développement et mise en service')+f('majDimFerie','Dimanche et jour férié travaillés','% du TJM','1','un férié tombant un samedi compte à ce taux')+f('majNuit','Mise en service de nuit','% du TJM','1','TJM de mise en service majoré ; le samedi ou le dimanche, le taux le plus élevé s\'applique')+f('perDiemSuper','Per diem des super users','€/jour MES','1','par jour de mise en service, moins les dépenses Pleo personnelles')+'</div>'+cb('fraisRefacturablesParDefaut','Une dépense ajoutée à la main est « refacturable » par défaut')+'</section></div>';
   return h;
 }
 
@@ -2239,7 +2242,7 @@ function suggestion(cat,cp){
   if(cat==='Hôtel (au réel)')return {d:'',aide:'À écarter si le barème du jour couvre déjà l\'hébergement'};
   return {d:'',aide:'Catégorie à contrôler avant de décider'}}
 // Jours de présence sur projet (développement, mise en service, pilotage, déplacement) d'une ressource, tous mois confondus
-function presencesDe(rid){const P=[];list('calendrier').filter(x=>x.ressourceId===rid&&x.jours).forEach(c=>entJ(c.jours).forEach(([d,v])=>{const x=pj(v);if(x&&['dev','devfr','mes','pil','pmo','hyp','form','formh','depl'].includes(x.t))P.push({d,pid:c.projetId,t:x.t})}));return P}
+function presencesDe(rid){const P=[];list('calendrier').filter(x=>x.ressourceId===rid&&x.jours).forEach(c=>entJ(c.jours).forEach(([d,v])=>{const x=pj(v);if(x&&['dev','devfr','mes','mn','pil','pmo','hyp','form','formh','depl'].includes(x.t))P.push({d,pid:c.projetId,t:x.t})}));return P}
 const ecartJours=(a,b)=>Math.round((new Date(b+'T12:00')-new Date(a+'T12:00'))/864e5);
 const MOIS_COURT=m=>moisLabel(m).split(' ')[0];
 function projetPour(rid,iso){if(!rid||!iso)return {pid:'',via:''};
